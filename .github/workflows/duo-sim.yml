@@ -12,6 +12,9 @@ on:
       ref:
         description: private repo ref
         default: main
+      mode:
+        description: shots (build + fold + capture) | build (compile check) | api (print the hinge API of the SDK)
+        default: shots
   push:
     branches: [main]
 permissions:
@@ -26,6 +29,7 @@ jobs:
     env:
       APP: ${{ inputs.app || 'DuoProbe' }}
       SRC_REF: ${{ inputs.ref || 'main' }}
+      MODE: ${{ inputs.mode || 'shots' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,9 +51,14 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.1.app
           xcodebuild -version
+      - name: SDK hinge API
+        if: env.MODE == 'api'
+        run: bash ci/api-dump.sh
       - name: Build for simulator
+        if: env.MODE != 'api'
         run: bash ci/build-sim.sh "$APP"
       - name: Fold and capture
+        if: env.MODE == 'shots'
         run: |
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out

@@ -15,7 +15,7 @@ rm -rf "$OUT"; mkdir -p "$OUT" "$ROOT/build"
 xcrun -sdk iphonesimulator swiftc -parse-as-library -O \
   -target arm64-apple-ios27.1-simulator -sdk "$SDK" \
   "$SRC"/*.swift -o "$OUT/$NAME" > "$ROOT/build/compile.log" 2>&1 \
-  || { echo "compile failed (source lines hidden, public log):" >&2; grep -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$ROOT/build/compile.log" | sed -E 's#^.*/##' | head -n 20 >&2; exit 1; }
+  || { echo "compile failed (source lines hidden, public log):" >&2; grep -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$ROOT/build/compile.log" | sed -E 's#^.*/##' | head -n 60 >&2; exit 1; }
 cp "$SRC/Info.plist" "$OUT/Info.plist"
 codesign -f -s - "$OUT"
 echo "built $OUT"
