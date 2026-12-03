@@ -22,7 +22,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       APP: ${{ inputs.app || 'DuoProbe' }}
       SRC_REF: ${{ inputs.ref || 'main' }}

@@ -33,7 +33,12 @@ pose() {  # name angle
   log "pose $1 ($2°)"
   $DUO fold "$2" 2>&1 | tee -a "$OUT/run.log"
   sleep 4
-  $DUO shot --out "$OUT" --name "$1" --panel both 2>&1 | tee -a "$OUT/run.log"
+  # simctl on a busy runner sometimes aborts (SIGABRT in `simctl list`): retry the capture.
+  for try in 1 2 3; do
+    $DUO shot --out "$OUT" --name "$1" --panel both 2>&1 | grep -v -E '^ +(File|raise|  )' | tee -a "$OUT/run.log"
+    [ -f "$OUT/$1-cover.png" ] && [ -f "$OUT/$1-inner.png" ] && break
+    log "shot $1 incomplete (try $try), retrying"; sleep 5
+  done
   $DUO status 2>&1 | tee -a "$OUT/run.log"
 }
 pose 1-closed 0
