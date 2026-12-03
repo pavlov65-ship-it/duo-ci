@@ -8,7 +8,7 @@ on:
     inputs:
       app:
         description: app folder under app/ in the private repo
-        default: DuoProbe
+        default: TinyFlips
       ref:
         description: private repo ref
         default: main
@@ -25,9 +25,9 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
-      APP: ${{ inputs.app || 'DuoProbe' }}
+      APP: ${{ inputs.app || 'TinyFlips' }}
       SRC_REF: ${{ inputs.ref || 'main' }}
       MODE: ${{ inputs.mode || 'shots' }}
     steps:
@@ -61,7 +61,7 @@ jobs:
         if: env.MODE == 'shots'
         run: |
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
-          bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out
+          bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-scenes.txt"
       - name: Keep only pictures
         if: always()
         run: |

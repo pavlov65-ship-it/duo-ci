@@ -1,17 +1,18 @@
 #!/bin/bash
-# Boot the iPhone Duo simulator, install an app, fold it into three poses and capture
-# both displays in each, plus one short film of the inner display bending.
-# Usage: ci/duo-shots.sh build/DuoProbe.app com.yaropvlv.duoprobe out/
+# Boot the iPhone Duo simulator, install an app and, for each scene, capture both displays
+# closed / flat (book, 180°) / laptop (90°, upright) / laptop turned the other way, plus an
+# optional film of the inner display bending.
+# Usage: ci/duo-shots.sh build/App.app com.example.app out/ [scenes-file]
+# Scenes file (optional, from the app folder): one scene per line `name|video 0/1|launch args`.
 # Folding uses the vendored MIT kit in ci/duo-kit (pinned, read before use):
 # duo_fold.c posts the same HID event as Xcode Device Hub's hinge slider.
 set -uo pipefail
-APP="$1"; BUNDLE="$2"; OUT="${3:-out}"
+APP="$1"; BUNDLE="$2"; OUT="${3:-out}"; SCENES="${4:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DUO="python3 $ROOT/ci/duo-kit/duo.py"
 mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
 
-xcrun simctl list devices available | grep -i "duo" | tee -a "$OUT/run.log"
 UDID="$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 d=json.load(sys.stdin)["devices"]
@@ -23,30 +24,48 @@ export DUO_UDID="$UDID"
 log "Duo simulator $UDID"
 xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
-xcrun simctl io "$UDID" enumerate > "$OUT/ports.txt" 2>&1
 $DUO panels | tee -a "$OUT/run.log"
 xcrun simctl install "$UDID" "$APP"
-xcrun simctl launch "$UDID" "$BUNDLE" | tee -a "$OUT/run.log"
-sleep 4
 
-pose() {  # name angle
-  log "pose $1 ($2°)"
-  $DUO fold "$2" 2>&1 | tee -a "$OUT/run.log"
-  sleep 4
+capture() {  # name panel
   # simctl on a busy runner sometimes aborts (SIGABRT in `simctl list`): retry the capture.
   for try in 1 2 3; do
-    $DUO shot --out "$OUT" --name "$1" --panel both 2>&1 | grep -v -E '^ +(File|raise|  )' | tee -a "$OUT/run.log"
-    [ -f "$OUT/$1-cover.png" ] && [ -f "$OUT/$1-inner.png" ] && break
-    log "shot $1 incomplete (try $try), retrying"; sleep 5
+    $DUO shot --out "$OUT" --name "$1" --panel "$2" --wait 8 2>&1 | grep -v -E '^ +(File|raise|  )' | tee -a "$OUT/run.log"
+    ls "$OUT/$1"-*.png >/dev/null 2>&1 && break
+    log "shot $1 incomplete (try $try), retrying"; sleep 4
   done
-  $DUO status 2>&1 | tee -a "$OUT/run.log"
 }
-pose 1-closed 0
-pose 2-open 180
-pose 3-half 90
 
-log "film: bend 90 -> 180 -> 90 on the inner display"
-$DUO record --out "$OUT" --name 4-bend --panel inner path:2:90:180 wait:1.5 path:2:180:90 wait:1.5 2>&1 | tee -a "$OUT/run.log"
-: # app log stays on the runner (public repo)
+scene() {  # name video args...
+  local name="$1" video="$2"; shift 2
+  log "scene $name: $*"
+  $DUO orient portrait >/dev/null 2>&1
+  $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 2
+  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+  xcrun simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null 2>&1 || log "launch failed"
+  sleep 5
+  capture "$name-1-closed" both
+  $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4
+  capture "$name-2-flat" both
+  $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"
+  $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4
+  capture "$name-3-laptop" both
+  $DUO orient landscape-right 2>&1 | tee -a "$OUT/run.log"; sleep 3
+  capture "$name-4-laptop-turned" inner
+  if [ "$video" = 1 ]; then
+    $DUO orient landscape-left >/dev/null 2>&1; sleep 2
+    $DUO record --out "$OUT" --name "$name-5-bend" --panel inner path:2:90:180 wait:1 path:1.2:180:60 wait:1 path:2:60:110 wait:1.5 2>&1 | tee -a "$OUT/run.log"
+  fi
+}
+
+if [ -n "$SCENES" ] && [ -f "$SCENES" ]; then
+  while IFS='|' read -r name video args; do
+    case "$name" in ''|'#'*) continue;; esac
+    # shellcheck disable=SC2086
+    scene "$name" "$video" $args < /dev/null
+  done < "$SCENES"
+else
+  scene app 1
+fi
 ls -la "$OUT" | tee -a "$OUT/run.log"
 xcrun simctl shutdown "$UDID" || true
