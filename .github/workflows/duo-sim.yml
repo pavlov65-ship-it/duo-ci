@@ -1,0 +1,68 @@
+name: duo-sim
+# Public runner repo: standard GitHub-hosted runners are free on public repos.
+# Runner label is `xcode-27` only (never an -xlarge label: those are always billed).
+# The app source lives in a private repo and is checked out with a read-only deploy key.
+# Never add pull_request / pull_request_target triggers (secrets + untrusted code).
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: app folder under app/ in the private repo
+        default: DuoProbe
+      ref:
+        description: private repo ref
+        default: main
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: duo-sim
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      APP: ${{ inputs.app || 'DuoProbe' }}
+      SRC_REF: ${{ inputs.ref || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Private app source
+        uses: actions/checkout@v4
+        with:
+          repository: pavlov65-ship-it/duo-toys
+          ref: ${{ env.SRC_REF }}
+          ssh-key: ${{ secrets.DUO_TOYS_KEY }}
+          path: src
+          persist-credentials: false
+      - name: Link app source
+        run: |
+          case "$APP" in *[!A-Za-z0-9_-]*|'') echo "bad app name"; exit 1;; esac
+          ln -s "$PWD/src/app" app
+          test -f "app/$APP/Info.plist"
+      - name: Xcode 27.1
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+      - name: Build for simulator
+        run: bash ci/build-sim.sh "$APP"
+      - name: Fold and capture
+        run: |
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out
+      - name: Keep only pictures
+        if: always()
+        run: |
+          mkdir -p shots
+          find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' \) -exec cp {} shots/ \; 2>/dev/null || true
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duo-shots
+          path: shots/
+          retention-days: 1
+          if-no-files-found: warn
