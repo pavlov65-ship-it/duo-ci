@@ -13,7 +13,7 @@ on:
         description: private repo ref
         default: main
       mode:
-        description: shots (build + fold + capture) | build (compile check) | api (print the hinge API of the SDK)
+        description: shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both) | build (compile check) | api (hinge API of the SDK)
         default: shots
   push:
     branches: [main]
@@ -58,10 +58,15 @@ jobs:
         if: env.MODE != 'api'
         run: bash ci/build-sim.sh "$APP"
       - name: Fold and capture
-        if: env.MODE == 'shots'
+        if: env.MODE == 'shots' || env.MODE == 'all'
         run: |
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-scenes.txt"
+      - name: Plain iPhone capture
+        if: env.MODE == 'iphone' || env.MODE == 'all'
+        run: |
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          bash ci/iphone-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-iphone-scenes.txt"
       - name: Keep only pictures
         if: always()
         run: |
