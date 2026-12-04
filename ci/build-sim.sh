@@ -16,9 +16,11 @@ echo "deployment target iOS $MIN"
 rm -rf "$OUT"; mkdir -p "$OUT" "$ROOT/build"
 compile_failed() { echo "compile failed (source lines hidden, public log):" >&2; grep -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$ROOT/build/compile.log" | sed -E 's#^.*/##' | head -n 60 >&2; exit 1; }
 # App sources: app/<Name>/*.swift plus Shared/*.swift (also compiled into the widget extension).
-# Subfolders such as Prototypes/ are never compiled.
+# Subfolders such as Prototypes/ are never compiled (LivingScenes/ is, see below).
 SOURCES=("$SRC"/*.swift)
 if [ -d "$SRC/Shared" ]; then SOURCES+=("$SRC"/Shared/*.swift); fi
+# App-only subsystems that live in their own folder (LivingScenes/ = real-footage scenes).
+for sub in LivingScenes; do if [ -d "$SRC/$sub" ]; then SOURCES+=("$SRC/$sub"/*.swift); fi; done
 xcrun -sdk iphonesimulator swiftc -parse-as-library -O \
   -target "arm64-apple-ios$MIN-simulator" -sdk "$SDK" \
   "${SOURCES[@]}" -o "$OUT/$NAME" > "$ROOT/build/compile.log" 2>&1 \

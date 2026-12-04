@@ -76,6 +76,7 @@ archive() {
   rm -rf "$BUILD"; mkdir -p "$BUILD/src" "$BUILD/gen" "$WORK"
   cp "$SRC"/*.swift "$BUILD/src/"
   if [ -d "$SRC/Shared" ]; then cp "$SRC"/Shared/*.swift "$BUILD/src/"; fi
+  for sub in LivingScenes; do if [ -d "$SRC/$sub" ]; then cp "$SRC/$sub"/*.swift "$BUILD/src/"; fi; done
   # Info.plist: drop the simulator-only keys, set build number and export compliance (no non-exempt encryption).
   local plist="$BUILD/gen/Info.plist"
   cp "$SRC/Info.plist" "$plist"
