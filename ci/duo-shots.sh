@@ -55,6 +55,11 @@ scene() {  # name video args...
   if [ "$video" = 1 ]; then
     $DUO orient landscape-left >/dev/null 2>&1; sleep 2
     $DUO record --out "$OUT" --name "$name-5-bend" --panel inner path:2:90:180 wait:1 path:1.2:180:60 wait:1 path:2:60:110 wait:1.5 path:2.5:110:0 wait:2 2>&1 | tee -a "$OUT/run.log"
+    # Slow close and open on their own, for judging the case animation frame by frame.
+    $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 3
+    $DUO record --out "$OUT" --name "$name-6-close" --panel inner wait:1 path:4:180:0 wait:2.5 2>&1 | tee -a "$OUT/run.log"
+    sleep 2
+    $DUO record --out "$OUT" --name "$name-7-open" --panel inner wait:0.5 path:4:0:180 wait:2 2>&1 | tee -a "$OUT/run.log"
   fi
 }
 
