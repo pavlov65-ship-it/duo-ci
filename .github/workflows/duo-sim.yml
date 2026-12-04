@@ -25,7 +25,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 100
     env:
       APP: ${{ inputs.app || 'TinyFlips' }}
       SRC_REF: ${{ inputs.ref || 'main' }}
