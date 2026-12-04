@@ -54,7 +54,7 @@ scene() {  # name video args...
   capture "$name-4-laptop-turned" inner
   if [ "$video" = 1 ]; then
     $DUO orient landscape-left >/dev/null 2>&1; sleep 2
-    $DUO record --out "$OUT" --name "$name-5-bend" --panel inner path:2:90:180 wait:1 path:1.2:180:60 wait:1 path:2:60:110 wait:1.5 2>&1 | tee -a "$OUT/run.log"
+    $DUO record --out "$OUT" --name "$name-5-bend" --panel inner path:2:90:180 wait:1 path:1.2:180:60 wait:1 path:2:60:110 wait:1.5 path:2.5:110:0 wait:2 2>&1 | tee -a "$OUT/run.log"
   fi
 }
 
