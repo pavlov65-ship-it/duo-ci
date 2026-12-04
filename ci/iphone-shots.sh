@@ -25,6 +25,9 @@ log "iPhone simulator: $NAME"
 xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
 xcrun simctl install "$UDID" "$APP"
+# First launch after install is slow (white launch screen): warm the app up once, uncaptured.
+xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null 2>&1; sleep 10
+xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
 
 grab() {  # file
   for try in 1 2 3; do
@@ -44,7 +47,7 @@ scene() {  # name video args...
   fi
   xcrun simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null 2>&1 || log "launch failed"
   if [ -n "$rec" ]; then
-    sleep 8; kill -INT "$rec" 2>/dev/null; wait "$rec" 2>/dev/null
+    sleep 10; kill -INT "$rec" 2>/dev/null; wait "$rec" 2>/dev/null
   else
     sleep 6
   fi
