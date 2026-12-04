@@ -30,18 +30,10 @@ xcrun simctl install "$UDID" "$APP"
 xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null 2>&1; sleep 10
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
 
-# Landscape scenes (`-orient landscape`) turn the simulated device itself, with the Device Hub
-# orientation event from the vendored duo-kit helper (works on any simulator). Rotating only the app
-# (requestGeometryUpdate) left the device portrait: simctl then saved a landscape-sized picture with the
-# app's portrait window in its left third and black beside it.
-ORIENT_HELPER="$(cd "$ROOT/ci/duo-kit" && python3 -c 'import duo; print(duo.helper())' 2>/dev/null)"
-[ -n "$ORIENT_HELPER" ] || log "orientation helper did not build: landscape scenes rotate the app only"
-turn() {  # portrait|landscape-left|landscape-right
-  [ -n "$ORIENT_HELPER" ] || return 0
-  xcrun simctl spawn "$UDID" "$ORIENT_HELPER" orient "$1" >/dev/null 2>&1; sleep 1
-  xcrun simctl spawn "$UDID" "$ORIENT_HELPER" orient "$1" >/dev/null 2>&1; sleep 1
-}
-
+# Landscape scenes (`-orient landscape`): a headless simulator can't turn an app's interface (the
+# Device Hub orientation event turned the display only, so the portrait window sat in the left third of
+# a landscape picture; cdaf2c8). The device stays portrait, the app lays its landscape size out on a
+# sideways canvas (Tiny Flips DemoLandscapeCanvas) and the capture is turned back here.
 grab() {  # file
   for try in 1 2 3; do
     xcrun simctl io "$UDID" screenshot "$1" >/dev/null 2>&1 && [ -s "$1" ] && return 0
@@ -54,7 +46,7 @@ scene() {  # name video args...
   log "scene $name: $*"
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local wide=0
-  case " $* " in *" -orient landscape "*) wide=1; turn landscape-left;; esac
+  case " $* " in *" -orient landscape "*) wide=1;; esac
   local rec=""
   if [ "$video" = 1 ]; then
     xcrun simctl io "$UDID" recordVideo --codec h264 --force "$OUT/iphone-$name.mp4" >/dev/null 2>&1 &
@@ -67,7 +59,7 @@ scene() {  # name video args...
     sleep 6
   fi
   grab "$OUT/iphone-$name.png"
-  [ "$wide" = 1 ] && turn portrait
+  [ "$wide" = 1 ] && [ -s "$OUT/iphone-$name.png" ] && sips -r 270 "$OUT/iphone-$name.png" >/dev/null
   return 0
 }
 
