@@ -19,5 +19,7 @@ xcrun -sdk iphonesimulator swiftc -parse-as-library -O \
   "$SRC"/*.swift -o "$OUT/$NAME" > "$ROOT/build/compile.log" 2>&1 \
   || { echo "compile failed (source lines hidden, public log):" >&2; grep -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$ROOT/build/compile.log" | sed -E 's#^.*/##' | head -n 60 >&2; exit 1; }
 cp "$SRC/Info.plist" "$OUT/Info.plist"
+# Bundle resources (rendered art, sounds) sit flat in the app bundle root.
+if [ -d "$SRC/Resources" ]; then cp -R "$SRC/Resources/." "$OUT/"; fi
 codesign -f -s - "$OUT"
 echo "built $OUT ($(du -sh "$OUT" | cut -f1))"
