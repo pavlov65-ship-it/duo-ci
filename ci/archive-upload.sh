@@ -6,6 +6,8 @@ set -euo pipefail
 
 APP=TinyFlips
 BUNDLE=com.yaropvlv.tinyflips
+WBUNDLE=com.yaropvlv.tinyflips.widgets      # widget extension (app/TinyFlips/Widgets), optional
+GROUP=group.com.yaropvlv.tinyflips          # App Group shared by app and widgets
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/app/$APP"
 BUILD="$ROOT/build/tf"
@@ -18,10 +20,9 @@ need() { for v in "$@"; do [ -n "${!v:-}" ] || { echo "missing secret $v" >&2; e
 
 signing() {
   umask 077
-  need DIST_P12_BASE64 DIST_P12_PASSWORD PROFILE_BASE64
-  mkdir -p "$WORK" "$PROFILES"
+  need DIST_P12_BASE64 DIST_P12_PASSWORD
+  mkdir -p "$WORK/profiles" "$PROFILES"
   printf '%s' "$DIST_P12_BASE64" | base64 -D > "$WORK/dist.p12"
-  printf '%s' "$PROFILE_BASE64" | base64 -D > "$WORK/profile.mobileprovision"
   local kp; kp="$(openssl rand -hex 24)"
   security create-keychain -p "$kp" "$KEYCHAIN"
   security set-keychain-settings -lut 3600 "$KEYCHAIN"
@@ -31,9 +32,23 @@ signing() {
   # shellcheck disable=SC2046
   security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
   rm -f "$WORK/dist.p12"
-  security cms -D -i "$WORK/profile.mobileprovision" > "$WORK/profile.plist" 2>/dev/null
-  local uuid; uuid="$($PB -c 'Print :UUID' "$WORK/profile.plist")"
-  cp "$WORK/profile.mobileprovision" "$PROFILES/$uuid.mobileprovision"
+  # Profiles for the app and the widget extension from the App Store Connect API (ci/asc-profiles.py);
+  # without the API key, the stored app profile and no widget extension.
+  if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8:-}" ] \
+     && python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" "$WBUNDLE"; then
+    echo "profiles: App Store Connect API (app + widgets)"
+  else
+    need PROFILE_BASE64
+    rm -f "$WORK/profiles/"*
+    printf '%s' "$PROFILE_BASE64" | base64 -D > "$WORK/profiles/$BUNDLE.mobileprovision"
+    echo "profiles: stored app profile only (the build leaves the widget extension out)"
+  fi
+  local f uuid
+  for f in "$WORK/profiles/"*.mobileprovision; do
+    security cms -D -i "$f" > "${f%.mobileprovision}.plist" 2>/dev/null
+    uuid="$($PB -c 'Print :UUID' "${f%.mobileprovision}.plist")"
+    cp "$f" "$PROFILES/$uuid.mobileprovision"
+  done
   security find-identity -v -p codesigning "$KEYCHAIN" | grep -c "Apple Distribution" >/dev/null \
     || { echo "no valid Apple Distribution identity in the keychain" >&2; exit 1; }
   echo "signing material installed"
@@ -60,6 +75,7 @@ archive() {
   need BUILD_NUMBER
   rm -rf "$BUILD"; mkdir -p "$BUILD/src" "$BUILD/gen" "$WORK"
   cp "$SRC"/*.swift "$BUILD/src/"
+  if [ -d "$SRC/Shared" ]; then cp "$SRC"/Shared/*.swift "$BUILD/src/"; fi
   # Info.plist: drop the simulator-only keys, set build number and export compliance (no non-exempt encryption).
   local plist="$BUILD/gen/Info.plist"
   cp "$SRC/Info.plist" "$plist"
@@ -87,10 +103,62 @@ archive() {
 </dict></plist>
 XML
   fi
-  security cms -D -i "$WORK/profile.mobileprovision" > "$WORK/profile.plist" 2>/dev/null
-  local team pname
-  team="$($PB -c 'Print :TeamIdentifier:0' "$WORK/profile.plist")"
-  pname="$($PB -c 'Print :Name' "$WORK/profile.plist")"
+  local aplist="$WORK/profiles/$BUNDLE.plist" wplist="$WORK/profiles/$WBUNDLE.plist"
+  local team pname wname="" widgets=0 group=0
+  team="$($PB -c 'Print :TeamIdentifier:0' "$aplist")"
+  pname="$($PB -c 'Print :Name' "$aplist")"
+  if [ -f "$SRC/Widgets/Info.plist" ] && [ -f "$wplist" ]; then widgets=1; wname="$($PB -c 'Print :Name' "$wplist")"; fi
+  # the App Group entitlement only if both profiles carry the group (assigning it is a portal step)
+  if [ "$widgets" = 1 ] && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$aplist" 2>/dev/null | grep -q "$GROUP" \
+     && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$wplist" 2>/dev/null | grep -q "$GROUP"; then group=1; fi
+  echo "widgets: $widgets, app group: $group"
+  local appent="" wext="" wdep="" wprof=""
+  [ "$group" = 1 ] && appent="        CODE_SIGN_ENTITLEMENTS: $SRC/TinyFlips.entitlements"
+  if [ "$widgets" = 1 ]; then
+    mkdir -p "$BUILD/wsrc"
+    cp "$SRC"/Widgets/*.swift "$BUILD/wsrc/"
+    if [ -d "$SRC/Shared" ]; then cp "$SRC"/Shared/*.swift "$BUILD/wsrc/"; fi
+    local wplistgen="$BUILD/gen/Widgets-Info.plist" ver
+    cp "$SRC/Widgets/Info.plist" "$wplistgen"
+    for k in CFBundleSupportedPlatforms DTPlatformName MinimumOSVersion; do $PB -c "Delete :$k" "$wplistgen" 2>/dev/null || true; done
+    ver="$($PB -c 'Print :CFBundleShortVersionString' "$plist")"
+    $PB -c "Set :CFBundleVersion $BUILD_NUMBER" "$wplistgen"
+    $PB -c "Set :CFBundleShortVersionString $ver" "$wplistgen"
+    wdep='    dependencies:
+      - target: TinyFlipsWidgets'
+    wprof="<key>$WBUNDLE</key><string>$wname</string>"
+    wext="  TinyFlipsWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: \"$min\"
+    sources:
+      - path: wsrc
+    postBuildScripts:
+      - name: Widget art
+        basedOnDependencyAnalysis: false
+        script: |
+          D=\"\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH\"
+          cp -R \"$SRC/Widgets/Resources/.\" \"\$D/\"
+          for f in BodoniModa-Regular.ttf CormorantGaramond-MediumItalic.ttf CormorantSC-Medium.ttf; do cp \"$SRC/Resources/\$f\" \"\$D/\"; done
+          if [ -f \"$SRC/Widgets/PrivacyInfo.xcprivacy\" ]; then cp \"$SRC/Widgets/PrivacyInfo.xcprivacy\" \"\$D/\"; fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $WBUNDLE
+        INFOPLIST_FILE: gen/Widgets-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: \"1\"
+        SWIFT_VERSION: \"5.0\"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: \"Apple Distribution\"
+        DEVELOPMENT_TEAM: $team
+        PROVISIONING_PROFILE_SPECIFIER: \"$wname\"
+        OTHER_CODE_SIGN_FLAGS: \"--keychain $KEYCHAIN\""
+    [ "$group" = 1 ] && wext="$wext
+        CODE_SIGN_ENTITLEMENTS: $SRC/Widgets/widgets.entitlements"
+  fi
   local privacy=""
   [ -f "$BUILD/gen/PrivacyInfo.xcprivacy" ] && privacy='      - path: gen/PrivacyInfo.xcprivacy
         buildPhase: resources'
@@ -105,12 +173,14 @@ targets:
       - path: src
       - path: gen/Assets.xcassets
 $privacy
+$wdep
     postBuildScripts:
       # Same layout as ci/build-sim.sh: everything in Resources/ goes to the bundle root, untouched.
       - name: Flat resources
         basedOnDependencyAnalysis: false
         script: |
           if [ -d "$SRC/Resources" ]; then cp -R "$SRC/Resources/." "\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH/"; fi
+          if [ -d "$SRC/Widgets/Resources" ]; then cp -R "$SRC/Widgets/Resources/." "\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH/"; fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $BUNDLE
@@ -125,6 +195,8 @@ $privacy
         DEVELOPMENT_TEAM: $team
         PROVISIONING_PROFILE_SPECIFIER: "$pname"
         OTHER_CODE_SIGN_FLAGS: "--keychain $KEYCHAIN"
+$appent
+$wext
 YML
   (cd "$BUILD" && xcodegen generate --quiet)
   xcodebuild -project "$BUILD/$APP.xcodeproj" -scheme "$APP" -configuration Release \
@@ -139,7 +211,7 @@ YML
 <key>teamID</key><string>$team</string>
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>Apple Distribution</string>
-<key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$pname</string></dict>
+<key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$pname</string>$wprof</dict>
 <key>uploadSymbols</key><true/>
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
@@ -176,7 +248,10 @@ upload() {
 
 cleanup() {
   security delete-keychain "$KEYCHAIN" 2>/dev/null || true
-  if [ -f "$WORK/profile.plist" ]; then rm -f "$PROFILES/$($PB -c 'Print :UUID' "$WORK/profile.plist").mobileprovision"; fi
+  local f
+  for f in "$WORK/profiles/"*.plist; do
+    [ -f "$f" ] && rm -f "$PROFILES/$($PB -c 'Print :UUID' "$f").mobileprovision"
+  done
   rm -rf "$WORK" "$BUILD"
   echo "signing material removed"
 }

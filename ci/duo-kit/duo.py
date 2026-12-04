@@ -60,8 +60,16 @@ ORIENTATIONS = {'portrait': 'portrait', 'pud': 'pud', 'upside-down': 'pud',
                 'sideways': 'portrait', 'upright': 'landscape-left'}
 
 
-def run(*args, check=True):
-    return subprocess.run(args, check=check, capture_output=True, text=True)
+def run(*args, check=True, timeout=120):
+    # duo-ci patch: every simctl/devicectl call is bounded. A `simctl spawn ... path` posted right after
+    # the device shut once never returned and held a CI run for 95 minutes (run 47404107329).
+    try:
+        return subprocess.run(args, check=check, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        say(f"  (timed out after {timeout}s: {' '.join(str(a) for a in args[:5])})")
+        if check:
+            raise SystemExit('simulator command timed out')
+        return subprocess.CompletedProcess(args, 124, '', 'timed out')
 
 
 def say(text):
