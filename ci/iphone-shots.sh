@@ -26,6 +26,10 @@ NAME="$(bounded 120 xcrun simctl list devices -j | python3 -c "import json,sys;p
 log "iPhone simulator: $NAME"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
+# The keyboard's first-run "Slide to Type" sheet covers the keyboard in the commission shots: mark it seen.
+for dom in com.apple.Preferences com.apple.keyboard.preferences; do
+  bounded 60 xcrun simctl spawn "$UDID" defaults write "$dom" DidShowContinuousPathIntroduction -bool true >/dev/null 2>&1 || true
+done
 SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
 # First launch after install is slow (white launch screen): warm the app up once, uncaptured.
 simctl launch "$UDID" "$BUNDLE" >/dev/null; sleep 10
@@ -78,4 +82,8 @@ else
   scene app 0
 fi
 ls -la "$OUT" | grep iphone | tee -a "$OUT/iphone.log"
+# The app's own errors (Logger subsystem "TinyFlips") for scenes that render wrong on CI.
+bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
+  --predicate 'subsystem == "TinyFlips" OR (process == "TinyFlips" AND messageType == error)' 2>/dev/null \
+  | tail -n 400 > "$OUT/iphone-app-log.txt" || true
 simctl shutdown "$UDID" || true

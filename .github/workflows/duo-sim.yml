@@ -81,7 +81,7 @@ jobs:
         if: always()
         run: |
           mkdir -p shots
-          find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' \) -exec cp {} shots/ \; 2>/dev/null || true
+          find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' -o -name '*-app-log.txt' \) -exec cp {} shots/ \; 2>/dev/null || true
           ls -la shots
       - uses: actions/upload-artifact@v4
         if: always()
