@@ -91,7 +91,7 @@ def bundle_id(identifier):
 
 
 def app_groups_on(bid):
-    caps = call("GET", f"bundleIds/{bid}/bundleIdCapabilities?limit=50")["data"]
+    caps = call("GET", f"bundleIds/{bid}/bundleIdCapabilities")["data"]
     if any(c["attributes"].get("capabilityType") == "APP_GROUPS" for c in caps):
         return
     try:
