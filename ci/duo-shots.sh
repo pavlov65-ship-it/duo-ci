@@ -81,4 +81,11 @@ else
   scene app 1
 fi
 ls -la "$OUT" | tee -a "$OUT/run.log"
+# The app's own log (Logger subsystem "TinyFlips"), as iphone-shots.sh keeps it: focus, render errors.
+bounded 120 xcrun simctl spawn "$UDID" log show --last 90m --style compact \
+  --predicate 'subsystem == "TinyFlips"' 2>/dev/null | tail -n 1500 > "$OUT/duo-app-log.txt" || true
+echo "---- system errors in the TinyFlips process (last 300)" >> "$OUT/duo-app-log.txt"
+bounded 120 xcrun simctl spawn "$UDID" log show --last 90m --style compact \
+  --predicate 'process == "TinyFlips" AND messageType == error AND subsystem != "TinyFlips"' 2>/dev/null \
+  | tail -n 300 >> "$OUT/duo-app-log.txt" || true
 simctl shutdown "$UDID" || true
