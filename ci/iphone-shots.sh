@@ -3,7 +3,8 @@
 # scene, launch it with the scene's arguments and capture the screen; scenes with video=1 also get a
 # short screen recording from launch.
 # Usage: ci/iphone-shots.sh build/App.app com.example.app out/ [scenes-file]
-# Scenes file (from the app folder): one scene per line `name|video 0/1|launch args`.
+# Scenes file (from the app folder): one scene per line `name|video 0/1|launch args`; `video` may carry a
+# capture delay in seconds for still shots that fade in slowly: `0:14` (default 6 s after launch).
 set -uo pipefail
 APP="$1"; BUNDLE="$2"; OUT="${3:-out}"; SCENES="${4:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -52,7 +53,9 @@ grab() {  # file
 }
 
 scene() {  # name video args...
-  local name="$1" video="$2"; shift 2
+  local name="$1" video="${2%%:*}" wait=6
+  case "$2" in *:*) wait="${2#*:}";; esac
+  shift 2
   log "scene $name: $*"
   simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
   local wide=0
@@ -66,7 +69,7 @@ scene() {  # name video args...
   if [ -n "$rec" ]; then
     sleep 10; stop_recorder "$rec"
   else
-    sleep 6
+    sleep "$wait"
   fi
   grab "$OUT/iphone-$name.png"
   [ "$wide" = 1 ] && [ -s "$OUT/iphone-$name.png" ] && sips -r 270 "$OUT/iphone-$name.png" >/dev/null
