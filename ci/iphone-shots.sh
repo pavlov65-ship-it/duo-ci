@@ -28,6 +28,7 @@ log "iPhone simulator: $NAME"
 . "$ROOT/ci/soft-keyboard.sh"; no_hw_keyboard "$UDID"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
+soft_keyboard_now "$UDID" 2>&1 | tee -a "$OUT/run.log"
 # The keyboard's first-run "Slide to Type" sheet covers the keyboard in the commission shots: mark it seen.
 for dom in com.apple.Preferences com.apple.keyboard.preferences; do
   bounded 60 xcrun simctl spawn "$UDID" defaults write "$dom" DidShowContinuousPathIntroduction -bool true >/dev/null 2>&1 || true

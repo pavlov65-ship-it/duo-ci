@@ -26,6 +26,7 @@ log "Duo simulator $UDID"
 . "$ROOT/ci/soft-keyboard.sh"; no_hw_keyboard "$UDID"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
+soft_keyboard_now "$UDID" 2>&1 | tee -a "$OUT/run.log"
 $DUO panels | tee -a "$OUT/run.log"
 SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
 
@@ -44,6 +45,8 @@ capture() {  # name panel
 scene() {  # name video args...
   local name="$1" video="$2"; shift 2
   log "scene $name: $*"
+  # a crash-recovery reboot (duo.py) may bring the hardware keyboard back: drop it again for keyboard rows
+  case "$name" in *keyboard*) soft_keyboard_now "$UDID" 2>&1 | tee -a "$OUT/run.log";; esac
   $DUO orient portrait >/dev/null 2>&1
   $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 2
   simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
