@@ -24,6 +24,7 @@ print(c[0][3] if c else "")')"
 [ -n "$UDID" ] || { log "no plain iPhone simulator on this image"; exit 2; }
 NAME="$(bounded 120 xcrun simctl list devices -j | python3 -c "import json,sys;print(next(x['name'] for xs in json.load(sys.stdin)['devices'].values() for x in xs if x['udid']=='$UDID'))")"
 log "iPhone simulator: $NAME"
+. "$ROOT/ci/soft-keyboard.sh"; no_hw_keyboard "$UDID"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
 # The keyboard's first-run "Slide to Type" sheet covers the keyboard in the commission shots: mark it seen.

@@ -23,6 +23,7 @@ print(sorted(c)[0][1] if c else "")')"
 [ -n "$UDID" ] || { log "no iPhone Duo simulator on this image"; exit 2; }
 export DUO_UDID="$UDID"
 log "Duo simulator $UDID"
+. "$ROOT/ci/soft-keyboard.sh"; no_hw_keyboard "$UDID"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
 $DUO panels | tee -a "$OUT/run.log"
