@@ -13,7 +13,7 @@ on:
         description: private repo ref
         default: main
       mode:
-        description: shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both) | build (compile check) | api (hinge API of the SDK)
+        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both, two parallel jobs) | build (compile check) | api (hinge API of the SDK)
         default: shots
   push:
     branches: [main]
@@ -23,7 +23,14 @@ concurrency:
   group: duo-sim
   cancel-in-progress: true
 jobs:
+  # mode all = two parallel jobs (duo, iphone), each building on its own runner: one job running both
+  # capture lists passed the job timeout (run 47445220594).
   shots:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'iphone' && '["iphone"]' || '["duo"]') }}
     runs-on: xcode-27
     timeout-minutes: 100
     env:
@@ -57,13 +64,16 @@ jobs:
       - name: Build for simulator
         if: env.MODE != 'api'
         run: bash ci/build-sim.sh "$APP"
+      # Step limits stay under the job limit, so the pictures taken so far are always uploaded.
       - name: Fold and capture
-        if: env.MODE == 'shots' || env.MODE == 'all'
+        if: matrix.target == 'duo' && (env.MODE == 'shots' || env.MODE == 'duo' || env.MODE == 'all')
+        timeout-minutes: 80
         run: |
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-scenes.txt"
       - name: Plain iPhone capture
-        if: env.MODE == 'iphone' || env.MODE == 'all'
+        if: matrix.target == 'iphone'
+        timeout-minutes: 60
         run: |
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           bash ci/iphone-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-iphone-scenes.txt"
@@ -76,7 +86,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: duo-shots
+          name: ${{ matrix.target }}-shots
           path: shots/
           retention-days: 1
           if-no-files-found: warn

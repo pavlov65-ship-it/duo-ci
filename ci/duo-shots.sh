@@ -12,8 +12,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DUO="python3 $ROOT/ci/duo-kit/duo.py"
 mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
+. "$ROOT/ci/bounded.sh"
 
-UDID="$(xcrun simctl list devices available -j | python3 -c '
+UDID="$(bounded 120 xcrun simctl list devices available -j | python3 -c '
 import json,sys
 d=json.load(sys.stdin)["devices"]
 c=[(rt,x["udid"]) for rt,xs in d.items() for x in xs if "Duo" in x["name"] and "iOS-27-1" in rt]
@@ -22,16 +23,19 @@ print(sorted(c)[0][1] if c else "")')"
 [ -n "$UDID" ] || { log "no iPhone Duo simulator on this image"; exit 2; }
 export DUO_UDID="$UDID"
 log "Duo simulator $UDID"
-xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b >/dev/null
+simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
 $DUO panels | tee -a "$OUT/run.log"
-xcrun simctl install "$UDID" "$APP"
+SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
 
 capture() {  # name panel
   # simctl on a busy runner sometimes aborts (SIGABRT in `simctl list`): retry the capture.
   for try in 1 2 3; do
-    $DUO shot --out "$OUT" --name "$1" --panel "$2" --wait 8 2>&1 | grep -v -E '^ +(File|raise|  )' | tee -a "$OUT/run.log"
+    local res; res="$($DUO shot --out "$OUT" --name "$1" --panel "$2" --wait 8 2>&1)"
+    echo "$res" | grep -v -E '^ +(File|raise|  )' | tee -a "$OUT/run.log"
     ls "$OUT/$1"-*.png >/dev/null 2>&1 && break
+    # duo.py limits every simctl call to 120 s; a hung capture is skipped, not retried.
+    case "$res" in *"timed out after"*) log "TIMEOUT shot $1: skipped"; break;; esac
     log "shot $1 incomplete (try $try), retrying"; sleep 4
   done
 }
@@ -41,8 +45,8 @@ scene() {  # name video args...
   log "scene $name: $*"
   $DUO orient portrait >/dev/null 2>&1
   $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 2
-  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
-  xcrun simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null 2>&1 || log "launch failed"
+  simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+  simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null || log "launch failed: $name"
   sleep 5
   capture "$name-1-closed" both
   $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4
@@ -73,4 +77,4 @@ else
   scene app 1
 fi
 ls -la "$OUT" | tee -a "$OUT/run.log"
-xcrun simctl shutdown "$UDID" || true
+simctl shutdown "$UDID" || true
