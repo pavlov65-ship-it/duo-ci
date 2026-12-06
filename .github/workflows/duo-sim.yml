@@ -32,7 +32,7 @@ jobs:
       matrix:
         target: ${{ fromJSON(inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'iphone' && '["iphone"]' || '["duo"]') }}
     runs-on: xcode-27
-    timeout-minutes: 100
+    timeout-minutes: 130
     env:
       APP: ${{ inputs.app || 'TinyFlips' }}
       SRC_REF: ${{ inputs.ref || 'main' }}
@@ -67,7 +67,7 @@ jobs:
       # Step limits stay under the job limit, so the pictures taken so far are always uploaded.
       - name: Fold and capture
         if: matrix.target == 'duo' && (env.MODE == 'shots' || env.MODE == 'duo' || env.MODE == 'all')
-        timeout-minutes: 80
+        timeout-minutes: 110
         run: |
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-scenes.txt"
