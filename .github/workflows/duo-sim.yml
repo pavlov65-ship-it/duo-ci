@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: app folder under app/ in the private repo
+        description: app target = folder under app/ in the private repo (TinyFlips | TunnelBook); its ci-scenes.txt / ci-iphone-scenes.txt are the capture lists, target.conf the shared code
         default: TinyFlips
       ref:
         description: private repo ref
@@ -19,8 +19,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+# one run per app target at a time (a Tunnel Book run doesn't cancel a Tiny Flips one)
 concurrency:
-  group: duo-sim
+  group: duo-sim-${{ inputs.app || 'TinyFlips' }}
   cancel-in-progress: true
 jobs:
   # mode all = two parallel jobs (duo, iphone), each building on its own runner: one job running both

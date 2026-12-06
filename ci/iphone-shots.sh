@@ -87,12 +87,12 @@ else
   scene app 0
 fi
 ls -la "$OUT" | grep iphone | tee -a "$OUT/iphone.log"
-# The app's own errors (Logger subsystem "TinyFlips") for scenes that render wrong on CI.
+# The app's own errors (Logger subsystem "TinyFlips", shared by every app target) for scenes that render wrong on CI.
 # Our own lines first and kept whole (system errors from AVFoundation/CoreVideo used to push them out of the cap).
 bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
   --predicate 'subsystem == "TinyFlips"' 2>/dev/null | tail -n 1500 > "$OUT/iphone-app-log.txt" || true
-echo "---- system errors in the TinyFlips process (last 300)" >> "$OUT/iphone-app-log.txt"
+echo "---- system errors in the $(basename "$APP" .app) process (last 300)" >> "$OUT/iphone-app-log.txt"
 bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
-  --predicate 'process == "TinyFlips" AND messageType == error AND subsystem != "TinyFlips"' 2>/dev/null \
+  --predicate "process == \"$(basename "$APP" .app)\" AND messageType == error AND subsystem != \"TinyFlips\"" 2>/dev/null \
   | tail -n 300 >> "$OUT/iphone-app-log.txt" || true
 simctl shutdown "$UDID" || true
