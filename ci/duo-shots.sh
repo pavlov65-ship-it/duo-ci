@@ -69,6 +69,12 @@ scene() {  # name video args...
     sleep 2
     $DUO record --out "$OUT" --name "$name-7-open" --panel inner wait:0.5 path:4:0:180 wait:2 2>&1 | tee -a "$OUT/run.log"
   fi
+  # `-shot.home 1`: quit the app and shoot the home screen flat (the app icon)
+  case " $* " in *" -shot.home 1 "*)
+    $DUO orient portrait >/dev/null 2>&1; $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 2
+    simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1; sleep 4
+    capture "$name-8-home" inner;;
+  esac
 }
 
 if [ -n "$SCENES" ] && [ -f "$SCENES" ]; then
@@ -81,11 +87,11 @@ else
   scene app 1
 fi
 ls -la "$OUT" | tee -a "$OUT/run.log"
-# The app's own log (Logger subsystem "TinyFlips", shared by every app target), as iphone-shots.sh keeps it: focus, render errors.
+# The app's own log (Logger subsystem = the executable name, AppIDs.logSubsystem), as iphone-shots.sh keeps it: focus, render errors.
 bounded 120 xcrun simctl spawn "$UDID" log show --last 90m --style compact \
-  --predicate 'subsystem == "TinyFlips"' 2>/dev/null | tail -n 1500 > "$OUT/duo-app-log.txt" || true
+  --predicate "subsystem == \"$(basename "$APP" .app)\"" 2>/dev/null | tail -n 1500 > "$OUT/duo-app-log.txt" || true
 echo "---- system errors in the $(basename "$APP" .app) process (last 300)" >> "$OUT/duo-app-log.txt"
 bounded 120 xcrun simctl spawn "$UDID" log show --last 90m --style compact \
-  --predicate "process == \"$(basename "$APP" .app)\" AND messageType == error AND subsystem != \"TinyFlips\"" 2>/dev/null \
+  --predicate "process == \"$(basename "$APP" .app)\" AND messageType == error AND subsystem != \"$(basename "$APP" .app)\"" 2>/dev/null \
   | tail -n 300 >> "$OUT/duo-app-log.txt" || true
 simctl shutdown "$UDID" || true

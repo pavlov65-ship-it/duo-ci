@@ -74,6 +74,11 @@ scene() {  # name video args...
   fi
   grab "$OUT/iphone-$name.png"
   [ "$wide" = 1 ] && [ -s "$OUT/iphone-$name.png" ] && sips -r 270 "$OUT/iphone-$name.png" >/dev/null
+  # `-shot.home 1`: quit the app and shoot the home screen (the app icon)
+  case " $* " in *" -shot.home 1 "*)
+    simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1; sleep 4
+    grab "$OUT/iphone-$name-home.png";;
+  esac
   return 0
 }
 
@@ -87,12 +92,12 @@ else
   scene app 0
 fi
 ls -la "$OUT" | grep iphone | tee -a "$OUT/iphone.log"
-# The app's own errors (Logger subsystem "TinyFlips", shared by every app target) for scenes that render wrong on CI.
+# The app's own errors (Logger subsystem = the executable name, AppIDs.logSubsystem) for scenes that render wrong on CI.
 # Our own lines first and kept whole (system errors from AVFoundation/CoreVideo used to push them out of the cap).
 bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
-  --predicate 'subsystem == "TinyFlips"' 2>/dev/null | tail -n 1500 > "$OUT/iphone-app-log.txt" || true
+  --predicate "subsystem == \"$(basename "$APP" .app)\"" 2>/dev/null | tail -n 1500 > "$OUT/iphone-app-log.txt" || true
 echo "---- system errors in the $(basename "$APP" .app) process (last 300)" >> "$OUT/iphone-app-log.txt"
 bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
-  --predicate "process == \"$(basename "$APP" .app)\" AND messageType == error AND subsystem != \"TinyFlips\"" 2>/dev/null \
+  --predicate "process == \"$(basename "$APP" .app)\" AND messageType == error AND subsystem != \"$(basename "$APP" .app)\"" 2>/dev/null \
   | tail -n 300 >> "$OUT/iphone-app-log.txt" || true
 simctl shutdown "$UDID" || true

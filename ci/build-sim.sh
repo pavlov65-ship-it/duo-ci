@@ -76,6 +76,18 @@ xcrun -sdk iphonesimulator swiftc -parse-as-library -O ${DEFINES[@]+"${DEFINES[@
   "${SOURCES[@]}" -o "$OUT/$NAME" > "$ROOT/build/compile.log" 2>&1 \
   || compile_failed
 cp "$SRC/Info.plist" "$OUT/Info.plist"
+# App icon (only the target's own Assets.xcassets): compiled so the simulator home screen shows it (`-shot.home 1` rows);
+# a failure only skips the icon.
+if [ -d "$SRC/Assets.xcassets" ]; then
+  if xcrun actool "$SRC/Assets.xcassets" --compile "$OUT" --platform iphonesimulator --minimum-deployment-target "$MIN" \
+       --app-icon AppIcon --target-device iphone --output-partial-info-plist "$ROOT/build/icon-partial.plist" \
+       --output-format human-readable-text --errors > "$ROOT/build/actool.log" 2>&1 \
+     && /usr/libexec/PlistBuddy -c "Merge $ROOT/build/icon-partial.plist" "$OUT/Info.plist" >/dev/null; then
+    echo "icon: $SRC/Assets.xcassets compiled"
+  else
+    echo "icon: actool failed, no icon"; tail -n 20 "$ROOT/build/actool.log"
+  fi
+fi
 # Bundle resources (rendered art, sounds) sit flat in the app bundle root; the target's own win.
 # Widget art also lives in the app (the in-app widget guide draws the same faces).
 if [ -n "$BASE" ]; then copy_res "$BASE/Resources" "$OUT" filter; copy_res "$BASE/Widgets/Resources" "$OUT" filter; fi
