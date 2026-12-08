@@ -1,0 +1,80 @@
+name: starwindow-sim
+# Starwindow (space wallpapers) — separate from duo-sim: own private repo, own deploy key, own concurrency group.
+# Runner label is `xcode-27` only (never an -xlarge label: those are always billed).
+# workflow_dispatch only: no push trigger, so it never competes with Duo runs.
+# Never add pull_request / pull_request_target triggers (secrets + untrusted code).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: pavlov65-ship-it/starwindow ref
+        default: main
+      mode:
+        description: iphone (plain iPhone capture) | duo (iPhone Duo capture) | all (both, two parallel jobs) | build (compile check)
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: starwindow-sim
+  cancel-in-progress: true
+jobs:
+  shots:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'duo' && '["duo"]' || '["iphone"]') }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      APP: Starwindow
+      SRC_REF: ${{ inputs.ref || 'main' }}
+      MODE: ${{ inputs.mode || 'all' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Private app source
+        uses: actions/checkout@v4
+        with:
+          repository: pavlov65-ship-it/starwindow
+          ref: ${{ env.SRC_REF }}
+          ssh-key: ${{ secrets.STARWINDOW_KEY }}
+          path: src
+          persist-credentials: false
+      - name: Link app source
+        run: |
+          ln -s "$PWD/src/app" app
+          test -f "app/$APP/Info.plist"
+      - name: Xcode 27.1
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+      - name: Build for simulator
+        run: bash ci/build-sim.sh "$APP"
+      - name: Duo capture
+        if: matrix.target == 'duo' && env.MODE != 'build'
+        timeout-minutes: 70
+        run: |
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-scenes.txt"
+      - name: Plain iPhone capture
+        if: matrix.target == 'iphone' && env.MODE != 'build'
+        timeout-minutes: 60
+        run: |
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          bash ci/iphone-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-iphone-scenes.txt"
+      - name: Keep only pictures
+        if: always()
+        run: |
+          mkdir -p shots
+          find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' -o -name '*-app-log.txt' \) -exec cp {} shots/ \; 2>/dev/null || true
+          cp build/compile.log shots/ 2>/dev/null || true
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starwindow-${{ matrix.target }}-shots
+          path: shots/
+          retention-days: 1
+          if-no-files-found: warn
