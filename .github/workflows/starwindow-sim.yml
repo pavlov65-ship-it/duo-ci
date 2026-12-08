@@ -69,7 +69,6 @@ jobs:
         run: |
           mkdir -p shots
           find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' -o -name '*-app-log.txt' \) -exec cp {} shots/ \; 2>/dev/null || true
-          cp build/compile.log shots/ 2>/dev/null || true
           ls -la shots
       - uses: actions/upload-artifact@v4
         if: always()
