@@ -29,6 +29,18 @@ log "booted"
 soft_keyboard_now "$UDID" 2>&1 | tee -a "$OUT/run.log"
 $DUO panels | tee -a "$OUT/run.log"
 SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
+# Photos add-only access granted up front (wallpaper apps save stills / Live Photos without a prompt blocking the shots).
+simctl privacy "$UDID" grant photos-add "$BUNDLE" >/dev/null 2>&1 || log "photos-add grant failed"
+
+photos_check() {  # count assets in the simulator's Photos library (ZKINDSUBTYPE 2 = Live Photo)
+  local db="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Media/PhotoData/Photos.sqlite"
+  [ -f "$db" ] || { log "photos: no library yet"; return; }
+  python3 -I -c '
+import sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+total,live=c.execute("select count(*), sum(case when ZKINDSUBTYPE=2 then 1 else 0 end) from ZASSET where ZTRASHEDSTATE=0").fetchone()
+print(f"photos: {total} assets, {live or 0} Live Photos")' "$db" 2>&1 | tee -a "$OUT/run.log"
+}
 
 capture() {  # name panel
   # simctl on a busy runner sometimes aborts (SIGABRT in `simctl list`): retry the capture.
@@ -69,6 +81,8 @@ scene() {  # name video args...
     sleep 2
     $DUO record --out "$OUT" --name "$name-7-open" --panel inner wait:0.5 path:4:0:180 wait:2 2>&1 | tee -a "$OUT/run.log"
   fi
+  # `-wall.livetest 1`: the app saved a Live Photo at launch; check the library has it as one (the shots show the app's own verdict)
+  case " $* " in *" -wall.livetest 1 "*) photos_check;; esac
   # `-shot.home 1`: quit the app and shoot the home screen flat (the app icon)
   case " $* " in *" -shot.home 1 "*)
     $DUO orient portrait >/dev/null 2>&1; $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 2
