@@ -53,9 +53,9 @@ grab() {  # file
   done
 }
 
-scene() {  # name video args...
-  local name="$1" video="${2%%:*}" wait=6
-  case "$2" in *:*) wait="${2#*:}";; esac
+scene() {  # name video[:seconds] args...  (seconds = still wait, or film length for video 1; defaults 6 / 10)
+  local name="$1" video="${2%%:*}" wait=6 film=10
+  case "$2" in *:*) wait="${2#*:}"; film="${2#*:}";; esac
   shift 2
   log "scene $name: $*"
   simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
@@ -68,7 +68,7 @@ scene() {  # name video args...
   fi
   simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null || log "launch failed: $name"
   if [ -n "$rec" ]; then
-    sleep 10; stop_recorder "$rec"
+    sleep "$film"; stop_recorder "$rec"
   else
     sleep "$wait"
   fi
