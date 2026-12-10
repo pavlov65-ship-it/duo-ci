@@ -71,10 +71,26 @@ compile_failed() { echo "compile failed (source lines hidden, public log):" >&2;
 # (no mapfile: macOS /bin/bash is 3.2)
 SOURCES=(); while IFS= read -r f; do SOURCES+=("$f"); done < <(pick ""; pick "Shared/"; pick "LivingScenes/")
 echo "${#SOURCES[@]} app sources"
-xcrun -sdk iphonesimulator swiftc -parse-as-library -O ${DEFINES[@]+"${DEFINES[@]}"} \
+# SANITIZE=address|thread (ci/stress.sh runs): the app binary only, its runtime bundled in Frameworks/
+SAN=()
+case "${SANITIZE:-}" in
+  '') ;;
+  address|thread) SAN=(-sanitize="$SANITIZE" -g -Xlinker -rpath -Xlinker @executable_path/Frameworks) ;;
+  *) echo "SANITIZE must be address or thread" >&2; exit 1 ;;
+esac
+xcrun -sdk iphonesimulator swiftc -parse-as-library -O ${DEFINES[@]+"${DEFINES[@]}"} ${SAN[@]+"${SAN[@]}"} \
   -target "arm64-apple-ios$MIN-simulator" -sdk "$SDK" \
   "${SOURCES[@]}" -o "$OUT/$NAME" > "$ROOT/build/compile.log" 2>&1 \
   || compile_failed
+if [ -n "${SANITIZE:-}" ]; then
+  short=asan; [ "$SANITIZE" = thread ] && short=tsan
+  lib="$(find "$(dirname "$(xcrun -f swiftc)")/../lib" "$(xcrun clang -print-resource-dir)" -name "libclang_rt.${short}_iossim_dynamic.dylib" 2>/dev/null | head -n 1)"
+  [ -n "$lib" ] || { echo "no ${short} runtime for the simulator" >&2; exit 1; }
+  mkdir -p "$OUT/Frameworks"; cp "$lib" "$OUT/Frameworks/"; codesign -f -s - "$OUT/Frameworks/${lib##*/}"
+  echo "sanitizer $SANITIZE: ${lib##*/} bundled"
+fi
+# warnings count (public log: no source lines)
+echo "compile warnings: $(grep -c ': warning:' "$ROOT/build/compile.log" || true)"
 cp "$SRC/Info.plist" "$OUT/Info.plist"
 # App icon (only the target's own Assets.xcassets): compiled so the simulator home screen shows it (`-shot.home 1` rows);
 # a failure only skips the icon.

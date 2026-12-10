@@ -13,7 +13,7 @@ on:
         description: private repo ref
         default: main
       mode:
-        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both, two parallel jobs) | build (compile check) | api (hinge API of the SDK)
+        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both, two parallel jobs) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone)
         default: shots
   push:
     branches: [main]
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'iphone' && '["iphone"]' || '["duo"]') }}
+        target: ${{ fromJSON(inputs.mode == 'stress' && '["duo-asan","duo-tsan","duo-plain","iphone-asan","iphone-tsan"]' || inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'iphone' && '["iphone"]' || '["duo"]') }}
     runs-on: xcode-27
     timeout-minutes: 130
     env:
@@ -64,7 +64,16 @@ jobs:
         run: bash ci/api-dump.sh
       - name: Build for simulator
         if: env.MODE != 'api'
-        run: bash ci/build-sim.sh "$APP"
+        run: |
+          case "${{ matrix.target }}" in *-asan) export SANITIZE=address;; *-tsan) export SANITIZE=thread;; esac
+          bash ci/build-sim.sh "$APP"
+      - name: Lifecycle stress
+        if: env.MODE == 'stress'
+        timeout-minutes: 75
+        run: |
+          T="${{ matrix.target }}"
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          bash ci/stress.sh "build/$APP.app" "$BUNDLE" out "${T%%-*}" "${T#*-}"
       # Step limits stay under the job limit, so the pictures taken so far are always uploaded.
       - name: Fold and capture
         if: matrix.target == 'duo' && (env.MODE == 'shots' || env.MODE == 'duo' || env.MODE == 'all')
