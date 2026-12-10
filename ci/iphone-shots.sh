@@ -34,8 +34,12 @@ print(c[0][3] if c else "")'
 UDID="$(pick_sim)"
 if [ -z "$UDID" ] && [ "${SIM:-}" = iphone-ios18 ]; then
   log "no iOS 18 simulator: runtimes on this image:"; bounded 120 xcrun simctl list runtimes | tee -a "$OUT/iphone.log"
-  log "downloading the iOS 18.6 simulator runtime"
-  bounded 1800 xcodebuild -downloadPlatform iOS -buildVersion 18.6 2>&1 | tail -n 5 | tee -a "$OUT/iphone.log"
+  # Xcode may only offer some 18.x builds: try the newest first, stop at the first that installs.
+  for v in 18.6 18.5 18.4 18.3.1 18.2 18.1 18.0; do
+    log "downloading the iOS $v simulator runtime"
+    bounded 1800 xcodebuild -downloadPlatform iOS -buildVersion "$v" 2>&1 | tail -n 3 | tee -a "$OUT/iphone.log"
+    bounded 120 xcrun simctl list runtimes | grep -q "^iOS 18\." && break
+  done
   RT="$(bounded 120 xcrun simctl list runtimes -j | python3 -c 'import json,sys;r=[x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable") and x["version"].startswith("18.")];print(r[-1] if r else "")')"
   DT="$(bounded 120 xcrun simctl list devicetypes -j | python3 -c 'import json,sys;t=[x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"] in ("iPhone 16","iPhone 16 Pro","iPhone 15")];print(t[0] if t else "")')"
   if [ -n "$RT" ] && [ -n "$DT" ]; then bounded 120 xcrun simctl create "iPhone iOS18 CI" "$DT" "$RT" >/dev/null; UDID="$(pick_sim)"; fi
