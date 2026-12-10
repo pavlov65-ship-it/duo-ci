@@ -119,10 +119,11 @@ launch -wall.scene bloom -wall.hint 0 -wall.livetest 1; sleep 20; alive "E grant
 simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1; sleep 2
 
 # collect: sanitizer / checker reports from the consoles, crash reports, the app log
-SAN_A="$(cat "$OUTA"/console-*.txt 2>/dev/null | grep -c 'ERROR: AddressSanitizer')"
-SAN_T="$(cat "$OUTA"/console-*.txt 2>/dev/null | grep -c 'WARNING: ThreadSanitizer')"
-MTCN="$(cat "$OUTA"/console-*.txt 2>/dev/null | grep -c 'Main Thread Checker')"
-REPS="$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c "$EXE")"
+SAN_A="$(cat "$OUTA"/console-*.txt 2>/dev/null | grep -c 'ERROR: AddressSanitizer' || true)"
+SAN_T="$(cat "$OUTA"/console-*.txt 2>/dev/null | grep -c 'WARNING: ThreadSanitizer' || true)"
+MTCN="$(cat "$OUTA"/console-*.txt 2>/dev/null | grep -c 'Main Thread Checker' || true)"
+REPS="$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep "^$EXE[-_.]" | grep -vc "^${EXE}Widgets" || true)"
+WREPS="$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c "^${EXE}Widgets" || true)"
 {
   echo "==== sanitizer / main thread checker reports"
   for f in "$OUTA"/console-*.txt; do
@@ -130,7 +131,7 @@ REPS="$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c "$EXE")"
     echo "---- ${f##*/}"; grep -v '^\s*$' "$f" | head -n 400
   done
   echo "==== crash reports"
-  for f in $(ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep "$EXE" | head -n 5); do
+  for f in $( (ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep "^$EXE[-_.]" | grep -v "^${EXE}Widgets" | head -n 4; ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep "^${EXE}Widgets" | head -n 1) ); do
     echo "---- $f"; head -c 12000 "$HOME/Library/Logs/DiagnosticReports/$f"; echo
   done
   echo "==== app log"
@@ -138,7 +139,10 @@ REPS="$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c "$EXE")"
   echo "==== runtime issues, faults and errors of the process (other subsystems)"
   bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
     --predicate "process == \"$EXE\" AND (messageType == fault OR messageType == error OR subsystem == \"com.apple.runtime-issues\") AND subsystem != \"$EXE\"" 2>/dev/null | tail -n 400
+  echo "==== widget extension log (errors and faults of ${EXE}Widgets and the extension host)"
+  bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
+    --predicate "(process == \"${EXE}Widgets\" AND (messageType == error OR messageType == fault)) OR (eventMessage CONTAINS \"${EXE}Widgets\" AND (messageType == error OR messageType == fault))" 2>/dev/null | tail -n 120
 } >> "$REPORT"
-log "SUMMARY $KIND/$LABEL: app gone $CRASHES, relaunched on return $RELAUNCH, ASan errors $SAN_A, TSan warnings $SAN_T, main-thread-checker $MTCN, crash reports $REPS, livetest: $(grep -c 'livetest' "$REPORT") lines"
+log "SUMMARY $KIND/$LABEL: app gone $CRASHES, relaunched on return $RELAUNCH, ASan errors $SAN_A, TSan warnings $SAN_T, main-thread-checker $MTCN, app crash reports $REPS, widget crash reports $WREPS, livetest: $(grep -c 'livetest' "$REPORT") lines"
 simctl shutdown "$UDID" || true
 exit 0

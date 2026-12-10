@@ -117,7 +117,10 @@ if [ -f "$SRC/Widgets/Info.plist" ]; then
   APPEX="$OUT/PlugIns/$WEXE.appex"
   mkdir -p "$APPEX"
   WSOURCES=(); while IFS= read -r f; do WSOURCES+=("$f"); done < <(pick "Widgets/"; pick "Shared/")
+  # entry point _NSExtensionMain, as Xcode links an app-extension target: it sets up the ExtensionKit context and then
+  # runs the @main WidgetBundle. Entered at the Swift main the extension traps in _EXRunningExtension._shared.
   xcrun -sdk iphonesimulator swiftc -parse-as-library -O -application-extension ${DEFINES[@]+"${DEFINES[@]}"} \
+    -Xlinker -e -Xlinker _NSExtensionMain \
     -target "arm64-apple-ios$MIN-simulator" -sdk "$SDK" \
     "${WSOURCES[@]}" -o "$APPEX/$WEXE" > "$ROOT/build/compile.log" 2>&1 \
     || compile_failed
