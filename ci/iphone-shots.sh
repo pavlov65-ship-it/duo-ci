@@ -13,15 +13,33 @@ log() { echo "[$(date +%T)] $*" | tee -a "$OUT/iphone.log"; }
 . "$ROOT/ci/bounded.sh"
 
 # A current regular iPhone on the newest iOS runtime (no Duo, no Plus/Max: the common size).
-UDID="$(bounded 120 xcrun simctl list devices available -j | python3 -c '
-import json,re,sys
-d=json.load(sys.stdin)["devices"]
+# SIM=iphone-ios18: the same on the newest iOS 18.x runtime (the app's minimum OS; downloaded if the image lacks it).
+# SIM=ipad: an iPad on the newest runtime (an iPhone-only app runs there in compatibility mode, as App Review does).
+pick_sim() {
+  bounded 120 xcrun simctl list devices available -j | SIM="${SIM:-iphone}" python3 -c '
+import json,os,re,sys
+d=json.load(sys.stdin)["devices"]; sim=os.environ["SIM"]
 def ver(rt):
     m=re.search(r"iOS-(\d+)-(\d+)",rt); return (int(m.group(1)),int(m.group(2))) if m else (0,0)
-c=[(ver(rt),("Pro" in x["name"]),x["name"],x["udid"]) for rt,xs in d.items() if "iOS" in rt for x in xs
-   if x["name"].startswith("iPhone") and not re.search(r"Duo|Max|Plus|Air|SE|mini|Fold",x["name"])]
+if sim=="ipad":
+    c=[(ver(rt),("Pro" not in x["name"]),x["name"],x["udid"]) for rt,xs in d.items() if "iOS" in rt for x in xs
+       if x["name"].startswith("iPad")]
+else:
+    c=[(ver(rt),("Pro" in x["name"]),x["name"],x["udid"]) for rt,xs in d.items() if "iOS" in rt for x in xs
+       if x["name"].startswith("iPhone") and not re.search(r"Duo|Max|Plus|Air|SE|mini|Fold",x["name"])]
+    if sim=="iphone-ios18": c=[e for e in c if e[0][0]==18]
 c.sort(reverse=True)
-print(c[0][3] if c else "")')"
+print(c[0][3] if c else "")'
+}
+UDID="$(pick_sim)"
+if [ -z "$UDID" ] && [ "${SIM:-}" = iphone-ios18 ]; then
+  log "no iOS 18 simulator: runtimes on this image:"; bounded 120 xcrun simctl list runtimes | tee -a "$OUT/iphone.log"
+  log "downloading the iOS 18.6 simulator runtime"
+  bounded 1800 xcodebuild -downloadPlatform iOS -buildVersion 18.6 2>&1 | tail -n 5 | tee -a "$OUT/iphone.log"
+  RT="$(bounded 120 xcrun simctl list runtimes -j | python3 -c 'import json,sys;r=[x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable") and x["version"].startswith("18.")];print(r[-1] if r else "")')"
+  DT="$(bounded 120 xcrun simctl list devicetypes -j | python3 -c 'import json,sys;t=[x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"] in ("iPhone 16","iPhone 16 Pro","iPhone 15")];print(t[0] if t else "")')"
+  if [ -n "$RT" ] && [ -n "$DT" ]; then bounded 120 xcrun simctl create "iPhone iOS18 CI" "$DT" "$RT" >/dev/null; UDID="$(pick_sim)"; fi
+fi
 [ -n "$UDID" ] || { log "no plain iPhone simulator on this image"; exit 2; }
 NAME="$(bounded 120 xcrun simctl list devices -j | python3 -c "import json,sys;print(next(x['name'] for xs in json.load(sys.stdin)['devices'].values() for x in xs if x['udid']=='$UDID'))")"
 log "iPhone simulator: $NAME"
