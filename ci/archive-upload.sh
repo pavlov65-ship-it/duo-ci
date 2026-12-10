@@ -1,13 +1,13 @@
 #!/bin/bash
-# TinyFlips -> TestFlight. Usage: ci/archive-upload.sh signing|archive|upload|cleanup
+# app/<APP> -> TestFlight. Usage: APP=TinyFlips|TunnelBook ci/archive-upload.sh signing|archive|upload|cleanup
 # Runs on a public repo: never add `set -x`, never print secrets, never upload anything from $WORK as an artifact.
-# The app source (private repo) has no Xcode project: one is generated here with xcodegen from app/TinyFlips.
+# The app source (private repo) has no Xcode project: one is generated here with xcodegen from app/<APP>, laid out
+# like ci/build-sim.sh does it (target.conf: shared app folder, -D flags, excludes; subfolders Shared/, LivingScenes/,
+# Widgets/; Resources/ subfolders kept). Bundle ids come from the Info.plists, the App Group from <APP>.entitlements.
 set -euo pipefail
 
-APP=TinyFlips
-BUNDLE=com.yaropvlv.tinyflips
-WBUNDLE=com.yaropvlv.tinyflips.widgets      # widget extension (app/TinyFlips/Widgets), optional
-GROUP=group.com.yaropvlv.tinyflips          # App Group shared by app and widgets
+APP="${APP:-TinyFlips}"
+case "$APP" in *[!A-Za-z0-9_-]*|'') echo "bad APP" >&2; exit 2;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/app/$APP"
 BUILD="$ROOT/build/tf"
@@ -15,6 +15,69 @@ WORK="${RUNNER_TEMP:?}/tf-signing"
 KEYCHAIN="$WORK/tf.keychain-db"
 PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 PB=/usr/libexec/PlistBuddy
+BUNDLE=""; WBUNDLE=""; GROUP=""
+if [ -f "$SRC/Info.plist" ]; then
+  BUNDLE="$($PB -c 'Print :CFBundleIdentifier' "$SRC/Info.plist")"
+  # widget extension (app/<APP>/Widgets), optional
+  if [ -f "$SRC/Widgets/Info.plist" ]; then WBUNDLE="$($PB -c 'Print :CFBundleIdentifier' "$SRC/Widgets/Info.plist")"; fi
+  # App Group shared by app and widgets
+  GROUP="$($PB -c 'Print :com.apple.security.application-groups:0' "$SRC/$APP.entitlements" 2>/dev/null || true)"
+fi
+
+# --- target layout (same rules as ci/build-sim.sh; keep the two in step) ---
+BASE=""; DEFINES=(); EXCL=(); REXCL=()
+load_target() {
+  [ -f "$SRC/target.conf" ] || return 0
+  local w
+  while read -r -a w; do
+    [ "${#w[@]}" -eq 0 ] && continue
+    case "${w[0]}" in
+      '#'*) ;;
+      shared) case "${w[1]:-}" in *[!A-Za-z0-9_-]*|'') echo "target.conf: bad shared app" >&2; exit 1;; esac
+              BASE="$ROOT/app/${w[1]}"; test -d "$BASE" ;;
+      define) DEFINES+=("${w[@]:1}") ;;
+      exclude) EXCL+=("${w[@]:1}") ;;
+      exclude-resources) REXCL+=("${w[@]:1}") ;;
+      *) echo "target.conf: unknown key ${w[0]}" >&2; exit 1 ;;
+    esac
+  done < "$SRC/target.conf"
+  echo "target $APP: shared ${BASE##*/}, ${#EXCL[@]} exclude patterns, flags ${DEFINES[*]:-none}"
+}
+excluded() { local p; for p in ${EXCL[@]+"${EXCL[@]}"}; do [[ "$1" == $p ]] && return 0; done; return 1; }
+# pick SUB/ : the Swift files of SUB/ in this app plus the shared app's (not excluded, not replaced here), as relative paths
+# prefixed with the root they come from ("S rel" = this app, "B rel" = shared app)
+pick() {
+  local f rel
+  if [ -n "$BASE" ]; then
+    for f in "$BASE/$1"*.swift; do
+      [ -f "$f" ] || continue; rel="${f#"$BASE"/}"
+      excluded "$rel" && continue; [ -f "$SRC/$rel" ] && continue; echo "B $rel"
+    done
+  fi
+  for f in "$SRC/$1"*.swift; do if [ -f "$f" ]; then echo "S ${f#"$SRC"/}"; fi; done
+}
+# stage_swift DEST: copies the picked files (stdin) to DEST/<relative path>
+stage_swift() {
+  local root rel n=0
+  while read -r root rel; do
+    mkdir -p "$1/$(dirname "$rel")"
+    if [ "$root" = B ]; then cp "$BASE/$rel" "$1/$rel"; else cp "$SRC/$rel" "$1/$rel"; fi
+    n=$((n + 1))
+  done
+  echo "$n sources -> ${1##*/}"
+}
+# copy_res FROM TO [filter]: every file/folder of FROM into TO; with "filter", the exclude-resources globs apply
+copy_res() {
+  local f n p
+  [ -d "$1" ] || return 0
+  for f in "$1"/*; do
+    [ -e "$f" ] || continue; n="${f##*/}"
+    if [ "${3:-}" = filter ]; then for p in ${REXCL[@]+"${REXCL[@]}"}; do [[ "$n" == $p ]] && continue 2; done; fi
+    cp -R "$f" "$2/"
+  done
+}
+# the target's own file if it has one, else the shared app's
+own_or_base() { if [ -e "$SRC/$1" ]; then echo "$SRC/$1"; elif [ -n "$BASE" ] && [ -e "$BASE/$1" ]; then echo "$BASE/$1"; fi; }
 
 need() { for v in "$@"; do [ -n "${!v:-}" ] || { echo "missing secret $v" >&2; exit 1; }; done; }
 
@@ -35,13 +98,18 @@ signing() {
   # Profiles for the app and the widget extension from the App Store Connect API (ci/asc-profiles.py);
   # without the API key, the stored app profile and no widget extension.
   if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8:-}" ] \
-     && python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" "$WBUNDLE"; then
-    echo "profiles: App Store Connect API (app + widgets)"
+     && python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"}; then
+    echo "profiles: App Store Connect API (app${WBUNDLE:+ + widgets})"
   else
     need PROFILE_BASE64
     rm -f "$WORK/profiles/"*
     printf '%s' "$PROFILE_BASE64" | base64 -D > "$WORK/profiles/$BUNDLE.mobileprovision"
-    echo "profiles: stored app profile only (the build leaves the widget extension out)"
+    if [ -n "$WBUNDLE" ] && [ -n "${WIDGET_PROFILE_BASE64:-}" ]; then
+      printf '%s' "$WIDGET_PROFILE_BASE64" | base64 -D > "$WORK/profiles/$WBUNDLE.mobileprovision"
+      echo "profiles: stored app + widgets profiles"
+    else
+      echo "profiles: stored app profile only (the build leaves the widget extension out)"
+    fi
   fi
   local f uuid
   for f in "$WORK/profiles/"*.mobileprovision; do
@@ -73,10 +141,16 @@ icon() { # $1 = asset catalog to create. The app's own icon wins; otherwise a pl
 
 archive() {
   need BUILD_NUMBER
-  rm -rf "$BUILD"; mkdir -p "$BUILD/src" "$BUILD/gen" "$WORK"
-  cp "$SRC"/*.swift "$BUILD/src/"
-  if [ -d "$SRC/Shared" ]; then cp "$SRC"/Shared/*.swift "$BUILD/src/"; fi
-  for sub in LivingScenes; do if [ -d "$SRC/$sub" ]; then cp "$SRC/$sub"/*.swift "$BUILD/src/"; fi; done
+  rm -rf "$BUILD"; mkdir -p "$BUILD/src" "$BUILD/gen" "$BUILD/res" "$WORK"
+  load_target
+  # App sources: app/<APP>/*.swift + Shared/ + LivingScenes/ (other subfolders such as Prototypes/ are never compiled)
+  stage_swift "$BUILD/src" < <(pick ""; pick "Shared/"; pick "LivingScenes/")
+  # Bundle resources sit flat in the app bundle root (subfolders kept); the target's own win. Widget art also lives in
+  # the app (the in-app widget guide draws the same faces). The StoreKit test configuration is never archived.
+  if [ -n "$BASE" ]; then copy_res "$BASE/Resources" "$BUILD/res" filter; copy_res "$BASE/Widgets/Resources" "$BUILD/res" filter; fi
+  copy_res "$SRC/Resources" "$BUILD/res"
+  copy_res "$SRC/Widgets/Resources" "$BUILD/res"
+  echo "app resources: $(find "$BUILD/res" -type f | wc -l | tr -d ' ') files, $(du -sh "$BUILD/res" | cut -f1)"
   # Info.plist: drop the simulator-only keys, set build number and export compliance (no non-exempt encryption).
   local plist="$BUILD/gen/Info.plist"
   cp "$SRC/Info.plist" "$plist"
@@ -87,8 +161,9 @@ archive() {
   $PB -c "Delete :MinimumOSVersion" "$plist" 2>/dev/null || true
   icon "$BUILD/gen/Assets.xcassets"
   # Privacy manifest (required-reason APIs: UserDefaults, system uptime) unless the app ships its own.
-  if [ ! -f "$SRC/Resources/PrivacyInfo.xcprivacy" ]; then
-    cat > "$BUILD/gen/PrivacyInfo.xcprivacy" <<'XML'
+  if [ ! -f "$BUILD/res/PrivacyInfo.xcprivacy" ]; then
+    echo "privacy manifest: generated"
+    cat > "$BUILD/res/PrivacyInfo.xcprivacy" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -108,27 +183,33 @@ XML
   local team pname wname="" widgets=0 group=0
   team="$($PB -c 'Print :TeamIdentifier:0' "$aplist")"
   pname="$($PB -c 'Print :Name' "$aplist")"
-  if [ -f "$SRC/Widgets/Info.plist" ] && [ -f "$wplist" ]; then widgets=1; wname="$($PB -c 'Print :Name' "$wplist")"; fi
+  if [ -n "$WBUNDLE" ] && [ -f "$wplist" ]; then widgets=1; wname="$($PB -c 'Print :Name' "$wplist")"; fi
   # the App Group entitlement only if both profiles carry the group (assigning it is a portal step)
-  if [ "$widgets" = 1 ] && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$aplist" 2>/dev/null | grep -q "$GROUP" \
+  if [ "$widgets" = 1 ] && [ -n "$GROUP" ] && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$aplist" 2>/dev/null | grep -q "$GROUP" \
      && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$wplist" 2>/dev/null | grep -q "$GROUP"; then group=1; fi
   echo "widgets: $widgets, app group: $group"
-  local appent="" wext="" wdep="" wprof=""
-  [ "$group" = 1 ] && appent="        CODE_SIGN_ENTITLEMENTS: $SRC/TinyFlips.entitlements"
+  local appent="" wext="" wdep="" wprof="" conds="${DEFINES[*]:-}" went wexe=""
+  [ "$group" = 1 ] && appent="        CODE_SIGN_ENTITLEMENTS: $SRC/$APP.entitlements"
   if [ "$widgets" = 1 ]; then
-    mkdir -p "$BUILD/wsrc"
-    cp "$SRC"/Widgets/*.swift "$BUILD/wsrc/"
-    if [ -d "$SRC/Shared" ]; then cp "$SRC"/Shared/*.swift "$BUILD/wsrc/"; fi
+    mkdir -p "$BUILD/wsrc" "$BUILD/wres"
+    stage_swift "$BUILD/wsrc" < <(pick "Widgets/"; pick "Shared/")
+    if [ -n "$BASE" ]; then copy_res "$BASE/Widgets/Resources" "$BUILD/wres" filter; fi
+    copy_res "$SRC/Widgets/Resources" "$BUILD/wres"
+    local f
+    for f in $($PB -c 'Print :UIAppFonts' "$SRC/Widgets/Info.plist" 2>/dev/null | grep -o '[A-Za-z0-9_-]*\.ttf'); do cp "$(own_or_base "Resources/$f")" "$BUILD/wres/"; done
+    f="$(own_or_base Widgets/PrivacyInfo.xcprivacy)"; if [ -n "$f" ]; then cp "$f" "$BUILD/wres/"; fi
+    went="$(own_or_base Widgets/widgets.entitlements)"
+    wexe="$($PB -c 'Print :CFBundleExecutable' "$SRC/Widgets/Info.plist")"
     local wplistgen="$BUILD/gen/Widgets-Info.plist" ver
     cp "$SRC/Widgets/Info.plist" "$wplistgen"
     for k in CFBundleSupportedPlatforms DTPlatformName MinimumOSVersion; do $PB -c "Delete :$k" "$wplistgen" 2>/dev/null || true; done
     ver="$($PB -c 'Print :CFBundleShortVersionString' "$plist")"
     $PB -c "Set :CFBundleVersion $BUILD_NUMBER" "$wplistgen"
     $PB -c "Set :CFBundleShortVersionString $ver" "$wplistgen"
-    wdep='    dependencies:
-      - target: TinyFlipsWidgets'
+    wdep="    dependencies:
+      - target: $wexe"
     wprof="<key>$WBUNDLE</key><string>$wname</string>"
-    wext="  TinyFlipsWidgets:
+    wext="  $wexe:
     type: app-extension
     platform: iOS
     deploymentTarget: \"$min\"
@@ -138,10 +219,7 @@ XML
       - name: Widget art
         basedOnDependencyAnalysis: false
         script: |
-          D=\"\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH\"
-          cp -R \"$SRC/Widgets/Resources/.\" \"\$D/\"
-          for f in BodoniModa-Regular.ttf CormorantGaramond-MediumItalic.ttf CormorantSC-Medium.ttf; do cp \"$SRC/Resources/\$f\" \"\$D/\"; done
-          if [ -f \"$SRC/Widgets/PrivacyInfo.xcprivacy\" ]; then cp \"$SRC/Widgets/PrivacyInfo.xcprivacy\" \"\$D/\"; fi
+          cp -R \"$BUILD/wres/.\" \"\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH/\"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $WBUNDLE
@@ -149,6 +227,7 @@ XML
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: \"1\"
         SWIFT_VERSION: \"5.0\"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: \"$conds\"
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -157,12 +236,9 @@ XML
         DEVELOPMENT_TEAM: $team
         PROVISIONING_PROFILE_SPECIFIER: \"$wname\"
         OTHER_CODE_SIGN_FLAGS: \"--keychain $KEYCHAIN\""
-    [ "$group" = 1 ] && wext="$wext
-        CODE_SIGN_ENTITLEMENTS: $SRC/Widgets/widgets.entitlements"
+    if [ "$group" = 1 ] && [ -n "$went" ]; then wext="$wext
+        CODE_SIGN_ENTITLEMENTS: $went"; fi
   fi
-  local privacy=""
-  [ -f "$BUILD/gen/PrivacyInfo.xcprivacy" ] && privacy='      - path: gen/PrivacyInfo.xcprivacy
-        buildPhase: resources'
   cat > "$BUILD/project.yml" <<YML
 name: $APP
 targets:
@@ -173,15 +249,13 @@ targets:
     sources:
       - path: src
       - path: gen/Assets.xcassets
-$privacy
 $wdep
     postBuildScripts:
       # Same layout as ci/build-sim.sh: everything in Resources/ goes to the bundle root, untouched.
       - name: Flat resources
         basedOnDependencyAnalysis: false
         script: |
-          if [ -d "$SRC/Resources" ]; then cp -R "$SRC/Resources/." "\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH/"; fi
-          if [ -d "$SRC/Widgets/Resources" ]; then cp -R "$SRC/Widgets/Resources/." "\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH/"; fi
+          cp -R "$BUILD/res/." "\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH/"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $BUNDLE
@@ -190,6 +264,7 @@ $wdep
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$conds"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution"

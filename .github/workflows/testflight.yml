@@ -5,9 +5,18 @@ name: testflight
 on:
   workflow_dispatch:
     inputs:
+      app:
+        description: app folder (TinyFlips | TunnelBook = Foldframe)
+        type: choice
+        options: [TinyFlips, TunnelBook]
+        default: TinyFlips
       ref:
         description: private repo ref
         default: main
+      upload:
+        description: upload to App Store Connect (false = signed archive/export dry run only)
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -19,6 +28,7 @@ jobs:
     timeout-minutes: 45
     env:
       SRC_REF: ${{ inputs.ref || 'main' }}
+      APP: ${{ inputs.app || 'TinyFlips' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,7 +44,8 @@ jobs:
       - name: Link app source
         run: |
           ln -s "$PWD/src/app" app
-          test -f app/TinyFlips/Info.plist
+          test -f "app/$APP/Info.plist"
+          echo "app $APP @ $(git -C src rev-parse --short HEAD)"
       - name: Xcode 27.1 and xcodegen
         run: |
           sudo xcode-select -s /Applications/Xcode_27.1.app
@@ -44,8 +55,9 @@ jobs:
         env:
           DIST_P12_BASE64: ${{ secrets.DIST_P12_BASE64 }}
           DIST_P12_PASSWORD: ${{ secrets.DIST_P12_PASSWORD }}
-          PROFILE_BASE64: ${{ secrets.TINYFLIPS_PROFILE_BASE64 }}
-          # app + widget extension profiles are made through the ASC API (ci/asc-profiles.py)
+          # stored profiles = fallback; app + widget extension profiles are made through the ASC API (ci/asc-profiles.py)
+          PROFILE_BASE64: ${{ inputs.app == 'TunnelBook' && secrets.FOLDFRAME_PROFILE_BASE64 || secrets.TINYFLIPS_PROFILE_BASE64 }}
+          WIDGET_PROFILE_BASE64: ${{ inputs.app == 'TunnelBook' && secrets.FOLDFRAME_WIDGETS_PROFILE_BASE64 || '' }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
@@ -57,6 +69,7 @@ jobs:
           [ "$GITHUB_RUN_ATTEMPT" = 1 ] || BUILD_NUMBER="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           BUILD_NUMBER="$BUILD_NUMBER" bash ci/archive-upload.sh archive
       - name: Upload to App Store Connect
+        if: ${{ inputs.upload != false }}
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
