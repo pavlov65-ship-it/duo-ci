@@ -13,7 +13,7 @@ on:
         description: private repo ref
         default: main
       mode:
-        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both, two parallel jobs) | release (all + an iOS 18 iPhone and an iPad, four jobs) | ios18 (only the iOS 18 iPhone job) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone)
+        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | all (both, two parallel jobs) | release (all + an iOS 26 iPhone and an iPad, four jobs) | ios26 / ios18 (only that older-iOS iPhone job; Xcode 27.1 has no 18.x) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone)
         default: shots
   push:
     branches: [main]
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.mode == 'stress' && '["duo-asan","duo-tsan","duo-plain","iphone-asan","iphone-tsan"]' || inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'release' && '["duo","iphone","iphone-ios18","ipad"]' || inputs.mode == 'iphone' && '["iphone"]' || inputs.mode == 'ios18' && '["iphone-ios18"]' || '["duo"]') }}
+        target: ${{ fromJSON(inputs.mode == 'stress' && '["duo-asan","duo-tsan","duo-plain","iphone-asan","iphone-tsan"]' || inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'release' && '["duo","iphone","iphone-ios26","ipad"]' || inputs.mode == 'iphone' && '["iphone"]' || inputs.mode == 'ios18' && '["iphone-ios18"]' || inputs.mode == 'ios26' && '["iphone-ios26"]' || '["duo"]') }}
     runs-on: xcode-27
     timeout-minutes: 130
     env:
@@ -82,7 +82,7 @@ jobs:
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           bash ci/duo-shots.sh "build/$APP.app" "$BUNDLE" out "app/$APP/ci-scenes.txt"
       - name: Plain iPhone capture
-        if: matrix.target == 'iphone' || matrix.target == 'iphone-ios18' || matrix.target == 'ipad'
+        if: matrix.target == 'iphone' || startsWith(matrix.target, 'iphone-ios') || matrix.target == 'ipad'
         timeout-minutes: 60
         env:
           SIM: ${{ matrix.target }}
