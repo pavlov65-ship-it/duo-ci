@@ -3,6 +3,13 @@
 Connect API at build time (no Xcode, no portal clicks).
 Usage: python3 -I ci/asc-profiles.py OUT_DIR BUNDLE_ID [BUNDLE_ID ...]
 Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_API_KEY_P8 (secrets; never printed). Public repo: print ids only.
+Optional env: ASC_REQUIRE_GROUP=<app group id> -> exit 1 unless every profile carries that group;
+ASC_PROFILE_PREFIX (default "TinyFlips CI") -> profile names "<prefix> <bundle id>" (the stored fallback
+profiles use another prefix so CI runs never delete them).
+
+Network errors, HTTP 429 and 5xx are retried with backoff (GET/DELETE per call, and each bundle id's
+register + profile step as a whole, which is safe to repeat: it deletes a same-named profile first).
+Build 11 (2026-12-11) lost its App Group because one read timeout here sent CI to stale stored profiles.
 
 For each bundle id: registers it if missing (iOS), turns on the App Groups capability, and creates a
 fresh IOS_APP_STORE profile named "TinyFlips CI <bundle id>" (an older one of that name is deleted
@@ -59,9 +66,21 @@ def token() -> str:
 
 
 TOKEN = None
+TRIES = 5          # attempts per GET/DELETE call and per bundle id step
+BACKOFF = 5        # seconds, doubled each retry: 5, 10, 20, 40
 
 
-def call(method, path, body=None):
+class Transient(RuntimeError):
+    """Network error, timeout, HTTP 429 or 5xx: worth another try."""
+
+
+class ApiError(RuntimeError):
+    def __init__(self, msg, code):
+        super().__init__(msg)
+        self.code = code
+
+
+def call_once(method, path, body=None):
     req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body else None)
     req.add_header("Authorization", "Bearer " + TOKEN)
     req.add_header("Content-Type", "application/json")
@@ -75,7 +94,31 @@ def call(method, path, body=None):
             errs = [x.get("detail") or x.get("title") for x in json.loads(detail).get("errors", [])]
         except ValueError:
             errs = [detail[:200]]
-        raise RuntimeError(f"{method} {path.split('?')[0]} -> HTTP {e.code}: {'; '.join(map(str, errs))[:400]}")
+        msg = f"{method} {path.split('?')[0]} -> HTTP {e.code}: {'; '.join(map(str, errs))[:400]}"
+        if e.code == 429 or e.code >= 500:
+            raise Transient(msg)
+        raise ApiError(msg, e.code)
+    except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        raise Transient(f"{method} {path.split('?')[0]} -> {type(e).__name__}: {e}"[:300])
+
+
+def retry(what, fn, *args):
+    for n in range(1, TRIES + 1):
+        try:
+            return fn(*args)
+        except Transient as e:
+            if n == TRIES:
+                raise RuntimeError(f"{what}: gave up after {TRIES} tries ({e})")
+            wait = BACKOFF * 2 ** (n - 1)
+            print(f"  {what}: {e}; retry {n}/{TRIES - 1} in {wait}s", flush=True)
+            time.sleep(wait)
+
+
+def call(method, path, body=None):
+    # POST is not repeated here (it may have gone through); the caller repeats its whole step instead
+    if method in ("GET", "DELETE"):
+        return retry(f"{method} {path.split('?')[0]}", call_once, method, path, body)
+    return call_once(method, path, body)
 
 
 def bundle_id(identifier):
@@ -113,17 +156,29 @@ def certificates():
 
 
 def profile(identifier, bid, certs, out_dir):
-    name = f"TinyFlips CI {identifier}"
+    name = f"{os.environ.get('ASC_PROFILE_PREFIX') or 'TinyFlips CI'} {identifier}"
     for p in call("GET", f"profiles?filter[name]={urllib.request.quote(name)}&limit=20")["data"]:
-        call("DELETE", f"profiles/{p['id']}")
+        try:
+            call("DELETE", f"profiles/{p['id']}")
+        except ApiError as e:
+            if e.code != 404:  # already gone after a repeated step
+                raise
     made = call("POST", "profiles", {"data": {"type": "profiles",
         "attributes": {"name": name, "profileType": "IOS_APP_STORE"},
         "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}},
                           "certificates": {"data": [{"type": "certificates", "id": c} for c in certs]}}}})
+    content = base64.b64decode(made["data"]["attributes"]["profileContent"])
+    group = os.environ.get("ASC_REQUIRE_GROUP", "")
+    if group:
+        # the profile is a signed plist; an assigned group shows up as plain text in its Entitlements
+        has = content.count(group.encode())
+        print(f"  app group {group} in profile: {'yes' if has else 'NO'}")
+        if not has:
+            raise RuntimeError(f"profile for {identifier} has no App Group {group} (portal: App ID -> App Groups)")
     path = os.path.join(out_dir, identifier + ".mobileprovision")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
-        f.write(base64.b64decode(made["data"]["attributes"]["profileContent"]))
+        f.write(content)
     print(f"  profile '{name}' written")
 
 
@@ -136,17 +191,23 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     TOKEN = token()
     certs = certificates()
-    for identifier in ids:
-        print(identifier)
+
+    def step(identifier):
+        global TOKEN
+        TOKEN = token()  # fresh 15 min token for each try
         bid = bundle_id(identifier)
         app_groups_on(bid)
         profile(identifier, bid, certs, out_dir)
+
+    for identifier in ids:
+        print(identifier, flush=True)
+        retry(identifier, step, identifier)
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (RuntimeError, KeyError, subprocess.CalledProcessError) as e:
+    except (RuntimeError, KeyError, OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"asc-profiles: {e}", file=sys.stderr)
         sys.exit(1)

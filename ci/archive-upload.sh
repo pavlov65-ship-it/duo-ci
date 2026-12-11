@@ -16,6 +16,9 @@ KEYCHAIN="$WORK/tf.keychain-db"
 PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 PB=/usr/libexec/PlistBuddy
 BUNDLE=""; WBUNDLE=""; GROUP=""
+# REQUIRE_APP_GROUP=1 (testflight.yml sets it for TunnelBook): the build fails unless the app and the widget
+# extension are both signed with the App Group (build 11 shipped without it after an ASC API timeout).
+REQUIRE_APP_GROUP="${REQUIRE_APP_GROUP:-0}"
 if [ -f "$SRC/Info.plist" ]; then
   BUNDLE="$($PB -c 'Print :CFBundleIdentifier' "$SRC/Info.plist")"
   # widget extension (app/<APP>/Widgets), optional
@@ -98,7 +101,7 @@ signing() {
   # Profiles for the app and the widget extension from the App Store Connect API (ci/asc-profiles.py);
   # without the API key, the stored app profile and no widget extension.
   if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8:-}" ] \
-     && python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"}; then
+     && { [ "$REQUIRE_APP_GROUP" = 1 ] && export ASC_REQUIRE_GROUP="$GROUP"; python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"}; }; then
     echo "profiles: App Store Connect API (app${WBUNDLE:+ + widgets})"
   else
     need PROFILE_BASE64
@@ -117,6 +120,15 @@ signing() {
     uuid="$($PB -c 'Print :UUID' "${f%.mobileprovision}.plist")"
     cp "$f" "$PROFILES/$uuid.mobileprovision"
   done
+  if [ "$REQUIRE_APP_GROUP" = 1 ]; then
+    local id n
+    [ -n "$GROUP" ] || { echo "REQUIRE_APP_GROUP=1 but $APP.entitlements has no App Group" >&2; exit 1; }
+    for id in "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"}; do
+      n="$($PB -c 'Print :Entitlements:com.apple.security.application-groups' "$WORK/profiles/$id.plist" 2>/dev/null | grep -c "$GROUP" || true)"
+      echo "profile $id: app group $n"
+      [ "$n" -ge 1 ] || { echo "profile for $id lacks the App Group $GROUP: refusing to build (widget would not follow the app)" >&2; exit 1; }
+    done
+  fi
   security find-identity -v -p codesigning "$KEYCHAIN" | grep -c "Apple Distribution" >/dev/null \
     || { echo "no valid Apple Distribution identity in the keychain" >&2; exit 1; }
   echo "signing material installed"
@@ -188,6 +200,9 @@ XML
   if [ "$widgets" = 1 ] && [ -n "$GROUP" ] && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$aplist" 2>/dev/null | grep -q "$GROUP" \
      && $PB -c 'Print :Entitlements:com.apple.security.application-groups' "$wplist" 2>/dev/null | grep -q "$GROUP"; then group=1; fi
   echo "widgets: $widgets, app group: $group"
+  if [ "$REQUIRE_APP_GROUP" = 1 ] && { [ "$group" != 1 ] || { [ -n "$WBUNDLE" ] && [ "$widgets" != 1 ]; }; }; then
+    echo "REQUIRE_APP_GROUP: widgets $widgets, app group $group -> failing the build" >&2; exit 1
+  fi
   local appent="" wext="" wdep="" wprof="" conds="${DEFINES[*]:-}" went wexe=""
   [ "$group" = 1 ] && appent="        CODE_SIGN_ENTITLEMENTS: $SRC/$APP.entitlements"
   if [ "$widgets" = 1 ]; then
@@ -278,6 +293,7 @@ YML
   xcodebuild -project "$BUILD/$APP.xcodeproj" -scheme "$APP" -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$BUILD/dd" -archivePath "$BUILD/$APP.xcarchive" \
     archive > "$BUILD/archive.log" 2>&1 || fail "archive" "$BUILD/archive.log"
+  ents_check "archive" "$BUILD/$APP.xcarchive/Products/Applications"
   cat > "$BUILD/ExportOptions.plist" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -295,7 +311,21 @@ XML
   xcodebuild -exportArchive -archivePath "$BUILD/$APP.xcarchive" -exportPath "$BUILD/export" \
     -exportOptionsPlist "$BUILD/ExportOptions.plist" > "$BUILD/export.log" 2>&1 || fail "export" "$BUILD/export.log"
   ls "$BUILD/export/"*.ipa >/dev/null
+  rm -rf "$BUILD/ipa" && mkdir -p "$BUILD/ipa" && (cd "$BUILD/ipa" && unzip -q "$BUILD/export/"*.ipa)
+  ents_check "exported ipa" "$BUILD/ipa/Payload"
+  rm -rf "$BUILD/ipa"
   echo "archived and exported build $BUILD_NUMBER ($(du -sh "$BUILD/export/"*.ipa | cut -f1))"
+}
+
+ents_check() { # $1 label, $2 folder with the .app: App Group count in the signed app and each extension
+  local b n bad=0
+  for b in "$2"/*.app "$2"/*.app/PlugIns/*.appex; do
+    [ -e "$b" ] || continue
+    n="$(codesign -d --entitlements :- "$b" 2>/dev/null | grep -c "${GROUP:-no-group}" || true)"
+    echo "$1: ${b##*/} entitlements app group ${GROUP:-none}: $n"
+    [ "$REQUIRE_APP_GROUP" = 1 ] && [ "$n" -lt 1 ] && bad=1
+  done
+  [ "$bad" = 0 ] || { echo "$1: signed without the App Group -> failing the build" >&2; exit 1; }
 }
 
 fail() { # public log: error lines only, paths stripped, no source lines

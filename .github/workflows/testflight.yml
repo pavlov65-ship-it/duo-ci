@@ -29,6 +29,8 @@ jobs:
     env:
       SRC_REF: ${{ inputs.ref || 'main' }}
       APP: ${{ inputs.app || 'TinyFlips' }}
+      # Foldframe's widget reads the watched scene through the App Group: no group -> fail, never ship without it
+      REQUIRE_APP_GROUP: ${{ inputs.app == 'TunnelBook' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
