@@ -46,6 +46,16 @@ load_target() {
   done < "$SRC/target.conf"
   echo "target $APP: shared ${BASE##*/}, ${#EXCL[@]} exclude patterns, flags ${DEFINES[*]:-none}"
 }
+# EXTRA_DEFINES="FOLDFRAME_QA" (testflight.yml input qa): a QA build. It is never uploaded (upload() refuses) and is
+# named "Foldframe QA" on the home screen; the IPA leaves the runner only encrypted (testflight.yml).
+extra_defines() {
+  local d
+  for d in ${EXTRA_DEFINES:-}; do
+    case "$d" in *[!A-Za-z0-9_]*) echo "bad EXTRA_DEFINES" >&2; exit 2;; esac
+    DEFINES+=("$d"); echo "extra flag $d"
+  done
+}
+is_qa() { case " ${EXTRA_DEFINES:-} " in *" FOLDFRAME_QA "*) return 0;; esac; return 1; }
 excluded() { local p; for p in ${EXCL[@]+"${EXCL[@]}"}; do [[ "$1" == $p ]] && return 0; done; return 1; }
 # pick SUB/ : the Swift files of SUB/ in this app plus the shared app's (not excluded, not replaced here), as relative paths
 # prefixed with the root they come from ("S rel" = this app, "B rel" = shared app)
@@ -155,6 +165,7 @@ archive() {
   need BUILD_NUMBER
   rm -rf "$BUILD"; mkdir -p "$BUILD/src" "$BUILD/gen" "$BUILD/res" "$WORK"
   load_target
+  extra_defines
   # App sources: app/<APP>/*.swift + Shared/ + LivingScenes/ (other subfolders such as Prototypes/ are never compiled)
   stage_swift "$BUILD/src" < <(pick ""; pick "Shared/"; pick "LivingScenes/")
   # Bundle resources sit flat in the app bundle root (subfolders kept); the target's own win. Widget art also lives in
@@ -169,6 +180,10 @@ archive() {
   for k in CFBundleSupportedPlatforms DTPlatformName ITSAppUsesNonExemptEncryption; do $PB -c "Delete :$k" "$plist" 2>/dev/null || true; done
   $PB -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
   $PB -c "Add :ITSAppUsesNonExemptEncryption bool false" "$plist"
+  if is_qa; then
+    $PB -c "Set :CFBundleDisplayName Foldframe QA" "$plist" 2>/dev/null || $PB -c "Add :CFBundleDisplayName string Foldframe QA" "$plist"
+    echo "QA build: display name Foldframe QA"
+  fi
   local min; min="$($PB -c 'Print :MinimumOSVersion' "$plist" 2>/dev/null || echo 18.0)"
   $PB -c "Delete :MinimumOSVersion" "$plist" 2>/dev/null || true
   icon "$BUILD/gen/Assets.xcassets"
@@ -335,6 +350,7 @@ fail() { # public log: error lines only, paths stripped, no source lines
 }
 
 upload() {
+  if is_qa; then echo "QA build (FOLDFRAME_QA): never uploaded to App Store Connect" >&2; exit 1; fi
   umask 077
   need ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_P8
   mkdir -p "$WORK/private_keys"

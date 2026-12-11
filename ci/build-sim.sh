@@ -38,6 +38,11 @@ if [ -f "$SRC/target.conf" ]; then
   done < "$SRC/target.conf"
   echo "target $NAME: shared ${BASE##*/}, ${#EXCL[@]} exclude patterns, flags ${DEFINES[*]:-none}"
 fi
+# EXTRA_DEFINES="FOLDFRAME_QA" (duo-sim mode qa): extra -D flags for this build only
+for d in ${EXTRA_DEFINES:-}; do
+  case "$d" in *[!A-Za-z0-9_]*) echo "bad EXTRA_DEFINES" >&2; exit 2;; esac
+  DEFINES+=(-D "$d"); echo "extra flag $d"
+done
 excluded() { local p; for p in ${EXCL[@]+"${EXCL[@]}"}; do [[ "$1" == $p ]] && return 0; done; return 1; }
 # pick SUB/ : the Swift files of SUB/ in this app plus the shared app's (not excluded, not replaced here)
 pick() {
