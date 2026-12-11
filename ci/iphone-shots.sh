@@ -28,6 +28,9 @@ if sim=="ipad":
 else:
     c=[(ver(rt),("Pro" in x["name"]),x["name"],x["udid"]) for rt,xs in d.items() if "iOS" in rt for x in xs
        if x["name"].startswith("iPhone") and not re.search(r"Duo|Max|Plus|Air|SE|mini|Fold",x["name"])]
+    if sim=="iphone-max":  # App Store 6.9" stills (1320x2868)
+        c=[(ver(rt),x["name"],x["name"],x["udid"]) for rt,xs in d.items() if "iOS" in rt for x in xs
+           if x["name"].startswith("iPhone") and x["name"].endswith("Pro Max")]
     m=re.fullmatch(r"iphone-ios(\d+)",sim)
     if m: c=[e for e in c if e[0][0]==int(m.group(1))]
 c.sort(reverse=True)
