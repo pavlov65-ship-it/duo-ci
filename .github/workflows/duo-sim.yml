@@ -19,9 +19,9 @@ on:
     branches: [main]
 permissions:
   contents: read
-# one run per app target at a time (a Tunnel Book run doesn't cancel a Tiny Flips one)
+# one run per app target and mode at a time (a store run doesn't cancel a release run)
 concurrency:
-  group: duo-sim-${{ inputs.app || 'TinyFlips' }}
+  group: duo-sim-${{ inputs.app || 'TinyFlips' }}-${{ inputs.mode || 'shots' }}
   cancel-in-progress: true
 jobs:
   # mode all = two parallel jobs (duo, iphone), each building on its own runner: one job running both
