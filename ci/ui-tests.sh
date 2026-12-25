@@ -24,14 +24,19 @@ if t=="ui-ipad": print(pick(lambda n:n.startswith("iPad")))
 elif t=="ui-max": print(pick(lambda n:n.endswith("Pro Max")))
 elif t=="ui-duo": print(pick(lambda n:"Duo" in n))
 elif t=="ui-small":  # the smallest phone this runtime still accepts
-    rt=next(r for r in d["runtimes"] if r.get("isAvailable") and ver(r["identifier"])==new)
-    ok={x["name"]:x["identifier"] for x in rt.get("supportedDeviceTypes") or d["devicetypes"]}
-    print("phones this runtime takes:",", ".join(n for n in ok if n.startswith("iPhone")),file=sys.stderr)
-    for n in ("iPhone SE (3rd generation)","iPhone 13 mini","iPhone 12 mini","iPhone 17e","iPhone 16e","iPhone 14","iPhone 13","iPhone 12"):
-        if n in ok:
-            r=subprocess.run(["xcrun","simctl","create","Small "+n.split(" (")[0],ok[n],rt["identifier"]],capture_output=True,text=True)
-            if r.returncode==0: print(r.stdout.strip()); break
-            print("create",n,"failed:",r.stderr.strip()[:200],file=sys.stderr)
+    # several runtimes can share a version, and one of them takes only the Duo: try every runtime the app accepts
+    rts=sorted([r for r in d["runtimes"] if r.get("isAvailable") and ver(r["identifier"])>=low],key=lambda r:ver(r["identifier"]),reverse=True)
+    for r in rts: print("runtime",r["identifier"].split(".")[-1],":",", ".join(x["name"] for x in r.get("supportedDeviceTypes",[]) if x["name"].startswith("iPhone")),file=sys.stderr)
+    def make():
+        for n in ("iPhone SE (3rd generation)","iPhone 13 mini","iPhone 12 mini","iPhone 17e","iPhone 16e","iPhone 14","iPhone 13","iPhone 12"):
+            for r in rts:
+                t=next((x["identifier"] for x in r.get("supportedDeviceTypes",[]) if x["name"]==n),None)
+                if not t: continue
+                c=subprocess.run(["xcrun","simctl","create","Small "+n.split(" (")[0],t,r["identifier"]],capture_output=True,text=True)
+                if c.returncode==0: return c.stdout.strip()
+                print("create",n,"failed:",c.stderr.strip()[:200],file=sys.stderr)
+        return ""
+    print(make())
 else: print(pick(plain))')"
 [ -n "$UDID" ] || { log "FAIL: no simulator for $T"; exit 2; }
 log "$T: $(bounded 120 xcrun simctl list devices | grep "$UDID" | sed 's/^ *//')"
