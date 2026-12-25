@@ -73,12 +73,12 @@ export TEST_RUNNER_SHOTS="$OUT" TEST_RUNNER_DEVICE_TAG="${T#ui-}"
 FAILED=0
 stage() {  # class seconds
   log "stage $1 ${POSE:-}"
-  local rc=0
-  TEST_RUNNER_POSE="${POSE:-}" bounded "$2" "${XB[@]}" test-without-building -only-testing:"MenuUITests/$1" > "$W/$1${POSE:-}.log" 2>&1 || rc=$?
-  grep -E "^Test Case .*(passed|failed|skipped)" "$W/$1${POSE:-}.log" | sed -E "s/^Test Case '-\[MenuUITests\.//; s/\]'//" | tee -a "$OUT/run.log"
-  [ "$rc" = 0 ] || { FAILED=$((FAILED+1)); log "stage $1 exit $rc"; grep -E "error:|Failed to|Restarting" "$W/$1${POSE:-}.log" | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' | cut -c1-220 | head -n 30 | tee -a "$OUT/run.log"; }
+  local rc=0 L="$W/${1//\//_}${POSE:-}.log"
+  TEST_RUNNER_POSE="${POSE:-}" bounded "$2" "${XB[@]}" test-without-building -only-testing:"MenuUITests/$1" > "$L" 2>&1 || rc=$?
+  grep -E "^Test Case .*(passed|failed|skipped)" "$L" | sed -E "s/^Test Case '-\[MenuUITests\.//; s/\]'//" | tee -a "$OUT/run.log"
+  [ "$rc" = 0 ] || { FAILED=$((FAILED+1)); log "stage $1 exit $rc"; grep -E "error:|Failed to|Restarting" "$L" | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' | cut -c1-220 | head -n 30 | tee -a "$OUT/run.log"; }
   # a stage that ran no test at all proves nothing
-  grep -q "^Test Case .*passed" "$W/$1${POSE:-}.log" || log "stage $1: NO test passed"
+  grep -q "^Test Case .*passed" "$L" || log "stage $1: NO test passed"
 }
 photos() { simctl privacy "$UDID" "$1" photos-add "$BUNDLE" >/dev/null 2>&1; simctl privacy "$UDID" "$1" photos "$BUNDLE" >/dev/null 2>&1; }
 library() {
@@ -91,6 +91,8 @@ print(f"photos library: {t} assets, {l or 0} Live Photos")' "$HOME/Library/Devel
 
 library
 if [ "$T" = ui-duo ]; then
+  # pictures of the lit panel on request of the tests (they write NAME.want and wait until it is gone)
+  ( while :; do for w in "$OUT"/*.want; do [ -e "$w" ] || continue; n="$(basename "$w" .want)"; $DUO shot --name "$n" --out "$OUT" >/dev/null 2>&1; rm -f "$w"; done; sleep 0.3; done ) & WATCH=$!
   POSE=""; stage A_FirstLaunch 300
   photos grant
   POSE=cover stage G_Duo 420
@@ -104,6 +106,8 @@ else
   fi
   photos grant; library
   stage D_Menu 2700
+  # the app was lost once at the largest text on a Pro Max (2026-12-25): once more on its own
+  [ "$T" != ui-max ] || stage D_Menu/test12_largestText 400
   library
   if [ "$T" = ui-iphone ]; then
     stage F_Widget 420
@@ -115,6 +119,17 @@ else
   fi
 fi
 library
+[ -z "${WATCH:-}" ] || kill "$WATCH" 2>/dev/null
+# crash reports: only the reason and the frames of the crashed thread (public artifact)
+sleep 20
+for c in "$HOME/Library/Logs/DiagnosticReports/$NAME"*.ips; do [ -e "$c" ] || continue
+  python3 -I -c '
+import json,sys
+b=json.loads(open(sys.argv[1]).read().split("\n",1)[1]); im=[i.get("name","?") for i in b.get("usedImages",[])]
+print("CRASH",b.get("captureTime"),json.dumps(b.get("exception")),json.dumps(b.get("termination"))[:300],json.dumps(b.get("asi"))[:600])
+t=next((t for t in b["threads"] if t.get("triggered")),b["threads"][0]); fr=b.get("lastExceptionBacktrace",[])[:25]+t["frames"][:30]
+for f in fr: print("  ",im[f["imageIndex"]],f.get("symbol","?")[:110])' "$c" 2>&1 | tee -a "$OUT/crashes-tree.txt"
+done
 cp "$W"/[A-Z]_*.log "$OUT/" 2>/dev/null
 echo "---- results"; cat "$OUT/results.tsv" 2>/dev/null
 P=$(grep -c "PASS" "$OUT/results.tsv" 2>/dev/null); F=$(grep -c "FAIL" "$OUT/results.tsv" 2>/dev/null)
