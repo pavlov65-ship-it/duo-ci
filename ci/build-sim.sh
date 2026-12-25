@@ -83,7 +83,17 @@ case "${SANITIZE:-}" in
   address|thread) SAN=(-sanitize="$SANITIZE" -g -Xlinker -rpath -Xlinker @executable_path/Frameworks) ;;
   *) echo "SANITIZE must be address or thread" >&2; exit 1 ;;
 esac
-xcrun -sdk iphonesimulator swiftc -parse-as-library -O ${DEFINES[@]+"${DEFINES[@]}"} ${SAN[@]+"${SAN[@]}"} \
+# The simulator reads entitlements (App Group) from sections of the binary, as Xcode links them; in the ad-hoc signature
+# alone they count for nothing, and app and widget each saw a group of their own.
+ENT=()
+ents() {  # entitlements file -> ENT = linker flags
+  ENT=(); [ -f "$1" ] || return 0
+  ENT=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$1")
+  local der="$ROOT/build/$(basename "$1").der"
+  if xcrun derq query -f xml -i "$1" -o "$der" --raw 2>/dev/null; then ENT+=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$der"); fi
+}
+ents "$SRC/$NAME.entitlements"
+xcrun -sdk iphonesimulator swiftc -parse-as-library -O ${DEFINES[@]+"${DEFINES[@]}"} ${SAN[@]+"${SAN[@]}"}  ${ENT[@]+"${ENT[@]}"} \
   -target "arm64-apple-ios$MIN-simulator" -sdk "$SDK" \
   "${SOURCES[@]}" -o "$OUT/$NAME" > "$ROOT/build/compile.log" 2>&1 \
   || compile_failed
@@ -122,9 +132,10 @@ if [ -f "$SRC/Widgets/Info.plist" ]; then
   APPEX="$OUT/PlugIns/$WEXE.appex"
   mkdir -p "$APPEX"
   WSOURCES=(); while IFS= read -r f; do WSOURCES+=("$f"); done < <(pick "Widgets/"; pick "Shared/")
+  ents "$SRC/Widgets/widgets.entitlements"
   # entry point _NSExtensionMain, as Xcode links an app-extension target: it sets up the ExtensionKit context and then
   # runs the @main WidgetBundle. Entered at the Swift main the extension traps in _EXRunningExtension._shared.
-  xcrun -sdk iphonesimulator swiftc -parse-as-library -O -application-extension ${DEFINES[@]+"${DEFINES[@]}"} \
+  xcrun -sdk iphonesimulator swiftc -parse-as-library -O -application-extension ${DEFINES[@]+"${DEFINES[@]}"}  ${ENT[@]+"${ENT[@]}"} \
     -Xlinker -e -Xlinker _NSExtensionMain \
     -target "arm64-apple-ios$MIN-simulator" -sdk "$SDK" \
     "${WSOURCES[@]}" -o "$APPEX/$WEXE" > "$ROOT/build/compile.log" 2>&1 \

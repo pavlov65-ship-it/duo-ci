@@ -1,0 +1,116 @@
+#!/bin/bash
+# The app's menu driven by real touches (XCUITest) on a simulator. The app is built by build-sim.sh and installed with
+# simctl; the tests (private repo, uitests/<App>/*.swift) are a UI test bundle of their own, wrapped by xcodegen.
+# Usage: ci/ui-tests.sh build/App.app com.example.app out/ TARGET   TARGET: ui-iphone | ui-small | ui-max | ui-ipad | ui-duo
+# Classes run as stages, because the script has to reset Photos access, set Reduce Motion or fold the Duo in between.
+set -uo pipefail
+APP="$1"; BUNDLE="$2"; OUT="${3:-out}"; T="$4"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; NAME="$(basename "$APP" .app)"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
+. "$ROOT/ci/bounded.sh"
+. "$ROOT/ci/app-run.sh"
+MIN="$(min_os "$APP")"
+UDID="$(bounded 120 xcrun simctl list -j | T="$T" MIN="$MIN" python3 -I -c '
+import json,os,re,subprocess,sys
+d=json.load(sys.stdin); t=os.environ["T"]
+ver=lambda s:tuple(map(int,re.findall(r"\d+",s.split("iOS-")[-1])[:2])) if "iOS-" in s else (0,0)
+low=tuple((list(map(int,os.environ["MIN"].split(".")))+[0])[:2])
+devs=[(ver(rt),x["name"],x["udid"]) for rt,xs in d["devices"].items() for x in xs if x.get("isAvailable") and ver(rt)>=low]
+new=max([v for v,_,_ in devs],default=(0,0))
+def pick(f): return next((u for v,n,u in sorted(devs,reverse=True) if v==new and f(n)),"")
+plain=lambda n:n.startswith("iPhone") and not re.search(r"Duo|Max|Plus|Air|SE|mini|Fold|Pro|e$",n)
+if t=="ui-ipad": print(pick(lambda n:n.startswith("iPad")))
+elif t=="ui-max": print(pick(lambda n:n.endswith("Pro Max")))
+elif t=="ui-duo": print(pick(lambda n:"Duo" in n))
+elif t=="ui-small":  # the smallest phone this runtime still accepts
+    rt=next(r["identifier"] for r in d["runtimes"] if ver(r["identifier"])==new)
+    types={x["name"]:x["identifier"] for x in d["devicetypes"]}
+    for n in ("iPhone SE (3rd generation)","iPhone 13 mini","iPhone 12 mini","iPhone 17e","iPhone 16e"):
+        if n in types:
+            r=subprocess.run(["xcrun","simctl","create","Small "+n,types[n],rt],capture_output=True,text=True)
+            if r.returncode==0: print(r.stdout.strip()); break
+else: print(pick(plain))')"
+[ -n "$UDID" ] || { log "FAIL: no simulator for $T"; exit 2; }
+log "$T: $(bounded 120 xcrun simctl list devices | grep "$UDID" | sed 's/^ *//')"
+DUO="python3 $ROOT/ci/duo-kit/duo.py"; export DUO_UDID="$UDID"
+boot() { simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null; }
+boot; log booted
+if [ "$T" = ui-duo ]; then $DUO orient portrait >/dev/null 2>&1; $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; fi
+install_app "$UDID" "$APP" "$BUNDLE"
+log "App Group containers: $(bounded 60 xcrun simctl get_app_container "$UDID" "$BUNDLE" groups 2>&1 | sed 's#/Users/.*/data#…#' | tr '\n' ' ')"
+
+W="$ROOT/build/ui"; mkdir -p "$W"
+cp "$ROOT/src/uitests/$NAME"/*.swift "$W/" || { log "FAIL: no tests for $NAME"; exit 2; }
+cat > "$W/project.yml" <<YML
+name: UITests
+targets:
+  MenuUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "$MIN"
+    sources: [{path: ., includes: ["*.swift"]}]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: $BUNDLE.uitests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.0", CODE_SIGN_IDENTITY: "-", CODE_SIGN_STYLE: Manual}}
+schemes:
+  MenuUITests:
+    build: {targets: {MenuUITests: [test]}}
+    test: {targets: [MenuUITests]}
+YML
+(cd "$W" && xcodegen generate --quiet) || { log "FAIL: xcodegen"; exit 2; }
+XB=(xcodebuild -project "$W/UITests.xcodeproj" -scheme MenuUITests -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$W/dd")
+bounded 900 "${XB[@]}" build-for-testing > "$W/build.log" 2>&1 \
+  || { log "FAIL: the tests do not compile (source lines hidden, public log)"; grep -E '^[^ ]+:[0-9]+:[0-9]+: error:' "$W/build.log" | sed -E 's#^.*/##' | sort -u | head -n 40; exit 3; }
+log "tests built"
+
+export TEST_RUNNER_SHOTS="$OUT" TEST_RUNNER_DEVICE_TAG="${T#ui-}"
+FAILED=0
+stage() {  # class seconds
+  log "stage $1 ${POSE:-}"
+  local rc=0
+  TEST_RUNNER_POSE="${POSE:-}" bounded "$2" "${XB[@]}" test-without-building -only-testing:"MenuUITests/$1" > "$W/$1${POSE:-}.log" 2>&1 || rc=$?
+  grep -E "^Test Case .*(passed|failed|skipped)" "$W/$1${POSE:-}.log" | sed -E "s/^Test Case '-\[MenuUITests\.//; s/\]'//" | tee -a "$OUT/run.log"
+  [ "$rc" = 0 ] || { FAILED=$((FAILED+1)); log "stage $1 exit $rc"; grep -E "error:|Failed to|Restarting" "$W/$1${POSE:-}.log" | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' | cut -c1-220 | head -n 30 | tee -a "$OUT/run.log"; }
+  # a stage that ran no test at all proves nothing
+  grep -q "^Test Case .*passed" "$W/$1${POSE:-}.log" || log "stage $1: NO test passed"
+}
+photos() { simctl privacy "$UDID" "$1" photos-add "$BUNDLE" >/dev/null 2>&1; simctl privacy "$UDID" "$1" photos "$BUNDLE" >/dev/null 2>&1; }
+library() {
+  python3 -I -c '
+import sqlite3,sys
+c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True)
+t,l=c.execute("select count(*), sum(case when ZKINDSUBTYPE=2 then 1 else 0 end) from ZASSET where ZTRASHEDSTATE=0").fetchone()
+print(f"photos library: {t} assets, {l or 0} Live Photos")' "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Media/PhotoData/Photos.sqlite" 2>&1 | tail -n 1 | tee -a "$OUT/run.log"
+}
+
+library
+if [ "$T" = ui-duo ]; then
+  POSE=""; stage A_FirstLaunch 300
+  photos grant
+  POSE=cover stage G_Duo 420
+  $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 420
+  $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 420
+else
+  stage A_FirstLaunch 300
+  if [ "$T" = ui-iphone ]; then
+    photos reset; stage B_PhotosDenied 300
+    photos reset; stage C_PhotosAllowed 240
+  fi
+  photos grant; library
+  stage D_Menu 2700
+  library
+  if [ "$T" = ui-iphone ]; then
+    stage F_Widget 420
+    G="$(bounded 60 xcrun simctl get_app_container "$UDID" "$BUNDLE" groups 2>/dev/null | awk '{print $2}' | head -n 1)"
+    [ -n "$G" ] && log "App Group says: $(plutil -p "$G"/Library/Preferences/*.plist 2>/dev/null | grep widget)"
+    simctl spawn "$UDID" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+    simctl shutdown "$UDID"; boot
+    stage E_ReduceMotion 300
+  fi
+fi
+library
+cp "$W"/[A-Z]_*.log "$OUT/" 2>/dev/null
+echo "---- results"; cat "$OUT/results.tsv" 2>/dev/null
+P=$(grep -c "PASS" "$OUT/results.tsv" 2>/dev/null); F=$(grep -c "FAIL" "$OUT/results.tsv" 2>/dev/null)
+log "checks: $P passed, $F failed; stages failed: $FAILED"
+simctl shutdown "$UDID" || true
+[ "${P:-0}" -gt 0 ] && [ "${F:-0}" = 0 ] && [ "$FAILED" = 0 ]

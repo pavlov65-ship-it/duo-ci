@@ -13,7 +13,7 @@ on:
         description: private repo ref
         default: main
       mode:
-        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | store (App Store stills on the newest Pro Max, list ci-store-scenes.txt) | all (both, two parallel jobs) | release (all + an iOS 26 iPhone and an iPad, four jobs) | ios26 / ios18 (only that older-iOS iPhone job; Xcode 27.1 has no 18.x) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone) | qa (TunnelBook QA build with FOLDFRAME_QA, tour + HUD + summary card on both Duo displays, ci/qa-tour.sh)
+        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | store (App Store stills on the newest Pro Max, list ci-store-scenes.txt) | all (both, two parallel jobs) | release (all + an iOS 26 iPhone and an iPad, four jobs) | ios26 / ios18 (only that older-iOS iPhone job; Xcode 27.1 has no 18.x) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone) | qa (TunnelBook QA build with FOLDFRAME_QA, tour + HUD + summary card on both Duo displays, ci/qa-tour.sh) | ui (XCUITest of the menu, uitests/<APP>, ci/ui-tests.sh, five jobs) or one of ui-iphone ui-small ui-max ui-ipad ui-duo
         default: shots
   push:
     branches: [main]
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.mode == 'stress' && '["duo-asan","duo-tsan","duo-plain","iphone-asan","iphone-tsan"]' || inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'release' && '["duo","iphone","iphone-ios26","ipad"]' || inputs.mode == 'iphone' && '["iphone"]' || inputs.mode == 'store' && '["iphone-max"]' || inputs.mode == 'ios18' && '["iphone-ios18"]' || inputs.mode == 'ios26' && '["iphone-ios26"]' || inputs.mode == 'qa' && '["duo-qa"]' || '["duo"]') }}
+        target: ${{ fromJSON(inputs.mode == 'stress' && '["duo-asan","duo-tsan","duo-plain","iphone-asan","iphone-tsan"]' || inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'release' && '["duo","iphone","iphone-ios26","ipad"]' || inputs.mode == 'iphone' && '["iphone"]' || inputs.mode == 'store' && '["iphone-max"]' || inputs.mode == 'ios18' && '["iphone-ios18"]' || inputs.mode == 'ios26' && '["iphone-ios26"]' || inputs.mode == 'qa' && '["duo-qa"]' || inputs.mode == 'ui' && '["ui-iphone","ui-small","ui-max","ui-ipad","ui-duo"]' || startsWith(inputs.mode, 'ui-') && format('["{0}"]', inputs.mode) || '["duo"]') }}
     runs-on: xcode-27
     timeout-minutes: 130
     env:
@@ -96,11 +96,18 @@ jobs:
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
           LIST="app/$APP/ci-iphone-scenes.txt"; [ "$SIM" = iphone-max ] && LIST="app/$APP/ci-store-scenes.txt"
           bash ci/iphone-shots.sh "build/$APP.app" "$BUNDLE" out "$LIST"
+      - name: UI tests
+        if: startsWith(matrix.target, 'ui-')
+        timeout-minutes: 90
+        run: |
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet xcodegen
+          BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          bash ci/ui-tests.sh "build/$APP.app" "$BUNDLE" out "${{ matrix.target }}"
       - name: Keep only pictures
         if: always()
         run: |
           mkdir -p shots
-          find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' -o -name '*-app-log.txt' \) -exec cp {} shots/ \; 2>/dev/null || true
+          find out -maxdepth 1 \( -name '*.png' -o -name '*.mp4' -o -name '*-app-log.txt' -o -name '*.tsv' -o -name '*-tree.txt' -o -name '[A-Z]_*.log' \) -exec cp {} shots/ \; 2>/dev/null || true
           ls -la shots
       - uses: actions/upload-artifact@v4
         if: always()
