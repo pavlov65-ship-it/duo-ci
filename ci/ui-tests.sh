@@ -140,7 +140,7 @@ for f in fr: print("  ",im[f["imageIndex"]],f.get("symbol","?")[:110])' "$c" 2>&
 done
 # every report by name (a dead SpringBoard or backboardd takes the app with it), and how the system says our process ended
 ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | sed 's/^/report: /' | tail -n 60 | tee -a "$OUT/run.log"
-bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "eventMessage CONTAINS '$BUNDLE' AND (eventMessage CONTAINS[c] 'exited' OR eventMessage CONTAINS[c] 'jetsam' OR eventMessage CONTAINS[c] 'termination reason' OR eventMessage CONTAINS[c] 'watchdog')" 2>/dev/null | cut -c1-300 | tail -n 200 > "$OUT/exits.txt"
+bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "eventMessage CONTAINS '$BUNDLE' AND (eventMessage CONTAINS[c] 'exited' OR eventMessage CONTAINS[c] 'jetsam' OR eventMessage CONTAINS[c] 'termination reason' OR eventMessage CONTAINS[c] 'watchdog')" 2>/dev/null | cut -c1-300 | tail -n 200 > "$OUT/exits-tree.txt"
 cp "$W"/[A-Z]_*.log "$OUT/" 2>/dev/null
 echo "---- results"; cat "$OUT/results.tsv" 2>/dev/null
 P=$(grep -c "PASS" "$OUT/results.tsv" 2>/dev/null); F=$(grep -c "FAIL" "$OUT/results.tsv" 2>/dev/null)
