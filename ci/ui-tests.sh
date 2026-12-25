@@ -13,7 +13,7 @@ log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
 MIN="$(min_os "$APP")"
 UDID="$(bounded 120 xcrun simctl list -j | T="$T" MIN="$MIN" python3 -I -c '
 import json,os,re,subprocess,sys
-d=json.load(sys.stdin); t=os.environ["T"]
+d=json.load(sys.stdin); t=os.environ["T"].replace("ui-lost","ui-max")
 ver=lambda s:tuple(map(int,re.findall(r"\d+",s.split("iOS-")[-1])[:2])) if "iOS-" in s else (0,0)
 low=tuple((list(map(int,os.environ["MIN"].split(".")))+[0])[:2])
 devs=[(ver(rt),x["name"],x["udid"]) for rt,xs in d["devices"].items() for x in xs if x.get("isAvailable") and ver(rt)>=low]
@@ -90,7 +90,15 @@ print(f"photos library: {t} assets, {l or 0} Live Photos")' "$HOME/Library/Devel
 }
 
 library
-if [ "$T" = ui-duo ]; then
+if [ "$T" = ui-lost ]; then
+  # one test, many times: was the app lost by itself or did the simulator go down (2026-12-25, once at the largest text)?
+  photos grant
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ $((i % 3)) != 1 ] || POSE=r$i stage D_Menu/test11_landscape 400
+    POSE=r$i stage D_Menu/test12_largestText 400
+    log "after $i: $(uptime | sed 's/.*load/load/'), $(memory_pressure -Q 2>/dev/null | tail -n 1), swap $(sysctl -n vm.swapusage 2>/dev/null | awk '{print $6}')"
+  done
+elif [ "$T" = ui-duo ]; then
   # pictures of the lit panel on request of the tests (they write NAME.want and wait until it is gone)
   ( while :; do for w in "$OUT"/*.want; do [ -e "$w" ] || continue; n="$(basename "$w" .want)"; $DUO shot --name "$n" --out "$OUT" >/dev/null 2>&1; rm -f "$w"; done; sleep 0.3; done ) & WATCH=$!
   POSE=""; stage A_FirstLaunch 300
@@ -130,6 +138,9 @@ print("CRASH",b.get("captureTime"),json.dumps(b.get("exception")),json.dumps(b.g
 t=next((t for t in b["threads"] if t.get("triggered")),b["threads"][0]); fr=b.get("lastExceptionBacktrace",[])[:25]+t["frames"][:30]
 for f in fr: print("  ",im[f["imageIndex"]],f.get("symbol","?")[:110])' "$c" 2>&1 | tee -a "$OUT/crashes-tree.txt"
 done
+# every report by name (a dead SpringBoard or backboardd takes the app with it), and how the system says our process ended
+ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | sed 's/^/report: /' | tail -n 60 | tee -a "$OUT/run.log"
+bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "eventMessage CONTAINS '$BUNDLE' AND (eventMessage CONTAINS[c] 'exited' OR eventMessage CONTAINS[c] 'jetsam' OR eventMessage CONTAINS[c] 'termination reason' OR eventMessage CONTAINS[c] 'watchdog')" 2>/dev/null | cut -c1-300 | tail -n 200 > "$OUT/exits.txt"
 cp "$W"/[A-Z]_*.log "$OUT/" 2>/dev/null
 echo "---- results"; cat "$OUT/results.tsv" 2>/dev/null
 P=$(grep -c "PASS" "$OUT/results.tsv" 2>/dev/null); F=$(grep -c "FAIL" "$OUT/results.tsv" 2>/dev/null)
