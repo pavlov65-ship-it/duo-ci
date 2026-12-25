@@ -74,7 +74,14 @@ FAILED=0
 stage() {  # class seconds
   log "stage $1 ${POSE:-}"
   local rc=0 L="$W/${1//\//_}${POSE:-}.log"
+  local n0; n0=$(cat "$OUT/results.tsv" 2>/dev/null | wc -l)
   TEST_RUNNER_POSE="${POSE:-}" bounded "$2" "${XB[@]}" test-without-building -only-testing:"MenuUITests/$1" > "$L" 2>&1 || rc=$?
+  # the simulator could not even stop the app of the stage before: not one check ran, so once more (written in the log).
+  # A stage with any result, good or bad, is never repeated.
+  if [ "$rc" != 0 ] && [ "$(cat "$OUT/results.tsv" 2>/dev/null | wc -l)" = "$n0" ] && grep -q "Failed to terminate $BUNDLE" "$L"; then
+    log "stage $1 ${POSE:-}: simulator stuck before the first check, REPEATED once"; cp "$L" "$L.first"; sleep 30; rc=0
+    TEST_RUNNER_POSE="${POSE:-}" bounded "$2" "${XB[@]}" test-without-building -only-testing:"MenuUITests/$1" > "$L" 2>&1 || rc=$?
+  fi
   grep -E "^Test Case .*(passed|failed|skipped)" "$L" | sed -E "s/^Test Case '-\[MenuUITests\.//; s/\]'//" | tee -a "$OUT/run.log"
   [ "$rc" = 0 ] || { FAILED=$((FAILED+1)); log "stage $1 exit $rc"; grep -E "error:|Failed to|Restarting" "$L" | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' | cut -c1-220 | head -n 30 | tee -a "$OUT/run.log"; }
   # a stage that ran no test at all proves nothing
