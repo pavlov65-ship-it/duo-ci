@@ -95,9 +95,9 @@ if [ "$T" = ui-duo ]; then
   ( while :; do for w in "$OUT"/*.want; do [ -e "$w" ] || continue; n="$(basename "$w" .want)"; $DUO shot --name "$n" --out "$OUT" >/dev/null 2>&1; rm -f "$w"; done; sleep 0.3; done ) & WATCH=$!
   POSE=""; stage A_FirstLaunch 300
   photos grant
-  POSE=cover stage G_Duo 420
-  $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 420
-  $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 420
+  POSE=cover stage G_Duo 1100
+  $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 1100
+  $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 1100
 else
   stage A_FirstLaunch 300
   if [ "$T" = ui-iphone ]; then
