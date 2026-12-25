@@ -11,13 +11,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/iphone.log"; }
 . "$ROOT/ci/bounded.sh"
+. "$ROOT/ci/app-run.sh"
+MIN="$(min_os "$APP")" && [ -n "$MIN" ] || { log "FAIL: no MinimumOSVersion in $APP"; exit 2; }
 
 # A current regular iPhone on the newest iOS runtime (no Duo, no Plus/Max: the common size).
-# SIM=iphone-iosNN (iphone-ios26, iphone-ios18): the same on an older iOS NN.x runtime, the oldest one Xcode can
-# download (minimum-OS check; downloaded if the image lacks it). 2026-12: Xcode 27.1 offers no 18.x at all.
+# SIM=iphone-iosNN (iphone-ios26, iphone-ios18): the same on an older iOS NN.x runtime, the oldest one at or above the
+# app's MinimumOSVersion that Xcode can download and that stays booted. 2026-12: Xcode 27.1 offers no 18.x at all.
 # SIM=ipad: an iPad on the newest runtime (an iPhone-only app runs there in compatibility mode, as App Review does).
 pick_sim() {
-  bounded 120 xcrun simctl list devices available -j | SIM="${SIM:-iphone}" python3 -c '
+  bounded 120 xcrun simctl list devices available -j | SIM="${SIM:-iphone}" MIN="$MIN" python3 -c '
 import json,os,re,sys
 d=json.load(sys.stdin)["devices"]; sim=os.environ["SIM"]
 def ver(rt):
@@ -33,49 +35,66 @@ else:
            if x["name"].startswith("iPhone") and x["name"].endswith("Pro Max")]
     m=re.fullmatch(r"iphone-ios(\d+)",sim)
     if m: c=[e for e in c if e[0][0]==int(m.group(1))]
+c=[e for e in c if e[0]>=tuple((list(map(int,os.environ["MIN"].split(".")))+[0])[:2])]  # never a runtime below the app minimum
 c.sort(reverse=True)
 print(c[0][3] if c else "")'
 }
 UDID="$(pick_sim)"
 OLD=""; case "${SIM:-}" in iphone-ios[0-9]*) OLD="${SIM#iphone-ios}";; esac
+. "$ROOT/ci/soft-keyboard.sh"
+PREPARED=0
 state() { bounded 120 xcrun simctl list devices -j | python3 -c "import json,sys;print(next((x['state'] for xs in json.load(sys.stdin)['devices'].values() for x in xs if x['udid']=='$1'),'gone'))"; }
 if [ -z "$UDID" ] && [ -n "$OLD" ]; then
   log "no iOS $OLD simulator: runtimes on this image:"; bounded 120 xcrun simctl list runtimes | tee -a "$OUT/iphone.log"
-  # Xcode only offers some NN.x builds. Run 98 (2026-12-11): the iOS 26.0 runtime downloaded and its iPhone shut
-  # down right after boot on the Xcode 27.1 image, so each version is booted and kept only if it stays up;
-  # a failed one is deleted (8 GB each) and the next is tried. OLD_VERS overrides the order.
+  # Xcode only offers some NN.x builds, and an older runtime often shuts down during its first boot on this image
+  # (26.0, 26.1 and 26.4 in runs 98, 51677889527 and 51696520064). So each version at or above the app's minimum gets
+  # three boots: a new device, the same one again (the first boot may have finished its data migration), then a new
+  # device of another model. BOOT_BUDGET ends the attempts early enough for the pictures. OLD_VERS overrides the list.
   case "$OLD" in
-    18) VERS="18.6 18.5 18.4 18.3.1 18.2 18.1 18.0" ;;
-    26) VERS="26.4 26.3 26.2 26.1 26.0.1" ;;
+    18) VERS="18.0 18.1 18.2 18.3.1 18.4 18.5 18.6" ;;
+    26) VERS="26.0.1 26.1 26.2 26.3 26.4 26.4.1 26.5 26.6" ;;
     *) VERS="$OLD.0" ;;
   esac
-  VERS="${OLD_VERS:-$VERS}"
-  DT="$(bounded 120 xcrun simctl list devicetypes -j | python3 -c 'import json,sys;n={x["name"]:x["identifier"] for x in json.load(sys.stdin)["devicetypes"]};t=[n[k] for k in ("iPhone 16","iPhone 17","iPhone 16 Pro","iPhone 15") if k in n];print(t[0] if t else "")')"
-  for v in $VERS; do
+  BOOT_BUDGET="${BOOT_BUDGET:-3600}"; T0=$SECONDS; TRIED=""
+  devtype() {  # n: the n-th plain iPhone model known to this Xcode
+    bounded 120 xcrun simctl list devicetypes -j | N="$1" python3 -c 'import json,os,sys;n={x["name"]:x["identifier"] for x in json.load(sys.stdin)["devicetypes"]};t=[n[k] for k in ("iPhone 16","iPhone 17","iPhone 15","iPhone 16 Pro") if k in n];print(t[min(int(os.environ["N"]),len(t)-1)] if t else "")'
+  }
+  boot_stays_up() {  # udid
+    simctl boot "$1" 2>&1 | tail -n 3 | tee -a "$OUT/iphone.log"
+    SIMCTL_LIMIT=1200 simctl bootstatus "$1" -b 2>&1 | tail -n 4 | tee -a "$OUT/iphone.log"
+    sleep 45; [ "$(state "$1")" = Booted ]
+  }
+  for v in ${OLD_VERS:-$VERS}; do
+    ver_ge "$v" "$MIN" || { log "iOS $v is below the app's minimum $MIN: not used"; continue; }
+    [ $((SECONDS - T0)) -lt "$BOOT_BUDGET" ] || break
     log "downloading the iOS $v simulator runtime"
     bounded 1800 xcodebuild -downloadPlatform iOS -buildVersion "$v" 2>&1 | grep -v "Downloading iOS" | tail -n 3 | tee -a "$OUT/iphone.log"
     RT="$(bounded 120 xcrun simctl list runtimes -j | V="$v" python3 -c 'import json,os,sys;v=os.environ["V"];r=[x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable") and (x["version"]==v or x["version"]+".0"==v or x["version"]==v+".0")];print(r[0] if r else "")')"
-    [ -n "$RT" ] && [ -n "$DT" ] || { log "iOS $v: no runtime after the download"; continue; }
-    UDID="$(bounded 120 xcrun simctl create "iPhone iOS$v CI" "$DT" "$RT")"
-    simctl boot "$UDID" 2>&1 | tail -n 3 | tee -a "$OUT/iphone.log"
-    SIMCTL_LIMIT=900 simctl bootstatus "$UDID" -b >/dev/null 2>&1
-    sleep 20
-    st="$(state "$UDID")"
-    log "iOS $v: device state after boot + 20 s: $st"
-    [ "$st" = Booted ] && break
-    log "iOS $v does not stay up; CoreSimulator log tail:"
-    grep -iE "error|fail|crash|shutdown" "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" 2>/dev/null | tail -n 15 | cut -c1-240 | tee -a "$OUT/iphone.log"
-    bounded 120 xcrun simctl delete "$UDID" >/dev/null 2>&1
+    [ -n "$RT" ] || { log "iOS $v: no runtime after the download"; continue; }
+    for try in 1 2 3; do
+      [ $((SECONDS - T0)) -lt "$BOOT_BUDGET" ] || { log "boot budget of $BOOT_BUDGET s used up"; break; }
+      if [ "$try" != 2 ] || [ -z "$UDID" ]; then
+        [ -n "$UDID" ] && bounded 120 xcrun simctl delete "$UDID" >/dev/null 2>&1
+        UDID="$(bounded 120 xcrun simctl create "iPhone iOS$v CI" "$(devtype $((try/2)))" "$RT")"
+        [ -n "$UDID" ] || { log "iOS $v: no device created (try $try)"; continue; }
+        no_hw_keyboard "$UDID"
+      fi
+      TRIED="$TRIED $v#$try"
+      if boot_stays_up "$UDID"; then log "iOS $v: booted and still up after 45 s (try $try)"; PREPARED=1; break 2; fi
+      log "iOS $v: did not stay up (try $try, state $(state "$UDID")); CoreSimulator log tail:"
+      grep -iE "error|fail|crash|shutdown" "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" 2>/dev/null | grep -v "device identity" | tail -n 15 | cut -c1-300 | tee -a "$OUT/iphone.log"
+    done
+    [ -n "$UDID" ] && bounded 120 xcrun simctl delete "$UDID" >/dev/null 2>&1
     bounded 300 xcrun simctl runtime delete "$RT" >/dev/null 2>&1
     UDID=""
   done
-  [ -n "$UDID" ] || { log "no iOS $OLD runtime stays booted on this image (tried: $VERS)"; exit 3; }
+  [ -n "$UDID" ] || { log "FAIL: no iOS $OLD runtime at or above $MIN stays booted on this image (tried:${TRIED:- none available}); the app was NOT tested on iOS $OLD"; exit 3; }
 fi
 [ -n "$UDID" ] || { log "no plain iPhone simulator on this image"; exit 2; }
 NAME="$(bounded 120 xcrun simctl list devices -j | python3 -c "import json,sys;print(next(x['name'] for xs in json.load(sys.stdin)['devices'].values() for x in xs if x['udid']=='$UDID'))")"
 RTV="$(bounded 120 xcrun simctl list devices -j | python3 -c "import json,sys;print(next(k.split('SimRuntime.')[-1] for k,xs in json.load(sys.stdin)['devices'].items() for x in xs if x['udid']=='$UDID'))")"
 log "iPhone simulator: $NAME ($RTV)"
-. "$ROOT/ci/soft-keyboard.sh"; no_hw_keyboard "$UDID"
+[ "$PREPARED" = 1 ] || no_hw_keyboard "$UDID"  # shuts the device down: not again for an old runtime that just came up
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 [ "$(state "$UDID")" = Booted ] || { log "simulator is not booted ($(state "$UDID"))"; exit 3; }
 log "booted"
@@ -84,9 +103,9 @@ soft_keyboard_now "$UDID" 2>&1 | tee -a "$OUT/run.log"
 for dom in com.apple.Preferences com.apple.keyboard.preferences; do
   bounded 60 xcrun simctl spawn "$UDID" defaults write "$dom" DidShowContinuousPathIntroduction -bool true >/dev/null 2>&1 || true
 done
-SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
+install_app "$UDID" "$APP" "$BUNDLE"
 # First launch after install is slow (white launch screen): warm the app up once, uncaptured.
-simctl launch "$UDID" "$BUNDLE" >/dev/null; sleep 10
+launch_app "$UDID" "$BUNDLE"; sleep 10; still_running "first launch"
 simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
 
 # Landscape scenes (`-orient landscape`): a headless simulator can't turn an app's interface (the
@@ -117,13 +136,14 @@ scene() {  # name video[:seconds] args...  (seconds = still wait, or film length
     xcrun simctl io "$UDID" recordVideo --codec h264 --force "$OUT/iphone-$name.mp4" >/dev/null 2>&1 &
     rec=$!; sleep 2
   fi
-  simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null || log "launch failed: $name"
+  launch_app "$UDID" "$BUNDLE" "$@" || log "launch failed: $name"
   if [ -n "$rec" ]; then
     sleep "$film"; stop_recorder "$rec"
   else
     sleep "$wait"
   fi
   grab "$OUT/iphone-$name.png"
+  still_running "$name"
   [ "$wide" = 1 ] && [ -s "$OUT/iphone-$name.png" ] && sips -r 270 "$OUT/iphone-$name.png" >/dev/null
   # `-shot.home 1`: quit the app and shoot the home screen (the app icon)
   case " $* " in *" -shot.home 1 "*)
@@ -155,3 +175,4 @@ bounded 120 xcrun simctl spawn "$UDID" log show --last 60m --style compact \
 simctl shutdown "$UDID" || true
 # a run with no picture at all is a failure (run 98: iOS 26.0 shut down after boot, every launch failed, job green)
 [ "$SHOTS" -gt 0 ] || { log "no screenshots: failing"; exit 4; }
+finish_run

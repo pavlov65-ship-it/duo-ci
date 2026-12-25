@@ -2,7 +2,7 @@ name: testflight
 # Signed device build of the private app -> TestFlight (internal testing only; nothing is submitted for review).
 # Manual dispatch only. Never add pull_request / pull_request_target triggers (signing secrets + untrusted code).
 # Runner label `xcode-27` only (never -xlarge: always billed). No artifacts: nothing signed leaves the runner except to Apple,
-# with one exception: qa=true (Foldframe QA build, Swift flag FOLDFRAME_QA, for cloud device farms) is never uploaded to
+# with one exception: qa=true or keep_ipa=true (Foldframe QA build, Swift flag FOLDFRAME_QA, for cloud device farms) is never uploaded to
 # Apple and keeps its IPA as an artifact ENCRYPTED with the p12 password (AES-256, openssl pbkdf2), 14 days.
 on:
   workflow_dispatch:
@@ -21,6 +21,10 @@ on:
         default: true
       qa:
         description: QA build (TunnelBook only, FOLDFRAME_QA self-running tour + HUD); never uploaded, IPA kept as an encrypted artifact
+        type: boolean
+        default: false
+      keep_ipa:
+        description: keep the IPA as an encrypted artifact without the QA flag (= the store code, for a real-device check on a farm); never uploaded to Apple
         type: boolean
         default: false
 permissions:
@@ -79,14 +83,14 @@ jobs:
           [ "$GITHUB_RUN_ATTEMPT" = 1 ] || BUILD_NUMBER="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           BUILD_NUMBER="$BUILD_NUMBER" bash ci/archive-upload.sh archive
       - name: Upload to App Store Connect
-        if: ${{ inputs.upload != false && inputs.qa != true }}
+        if: ${{ inputs.upload != false && inputs.qa != true && inputs.keep_ipa != true }}
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
         run: bash ci/archive-upload.sh upload
       - name: Encrypt the QA IPA
-        if: ${{ inputs.qa == true }}
+        if: ${{ inputs.qa == true || inputs.keep_ipa == true }}
         env:
           QA_KEY: ${{ secrets.DIST_P12_PASSWORD }}
         run: |
@@ -94,12 +98,13 @@ jobs:
           OSSL="$(brew --prefix openssl@3 2>/dev/null)/bin/openssl"; [ -x "$OSSL" ] || OSSL=openssl
           "$OSSL" version
           IPA="$(ls build/tf/export/*.ipa | head -n 1)"
-          OUT="$RUNNER_TEMP/qa/Foldframe-QA-$GITHUB_RUN_NUMBER.ipa.enc"
+          KIND="${EXTRA_DEFINES:+QA}"; KIND="${KIND:-PLAIN}"
+          OUT="$RUNNER_TEMP/qa/Foldframe-$KIND-$GITHUB_RUN_NUMBER.ipa.enc"
           "$OSSL" enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -in "$IPA" -out "$OUT" -pass env:QA_KEY
-          shasum -a 256 "$IPA" | cut -c1-64 > "$RUNNER_TEMP/qa/Foldframe-QA-$GITHUB_RUN_NUMBER.ipa.sha256"
+          shasum -a 256 "$IPA" | cut -c1-64 > "$RUNNER_TEMP/qa/Foldframe-$KIND-$GITHUB_RUN_NUMBER.ipa.sha256"
           ls -la "$RUNNER_TEMP/qa"
       - name: Keep the encrypted QA IPA
-        if: ${{ inputs.qa == true }}
+        if: ${{ inputs.qa == true || inputs.keep_ipa == true }}
         uses: actions/upload-artifact@v4
         with:
           name: foldframe-qa-ipa-encrypted

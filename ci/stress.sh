@@ -12,6 +12,7 @@ EXE="$(basename "$APP" .app)"
 REPORT="$OUTA/$KIND-$LABEL-stress-app-log.txt"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log" >> "$REPORT"; echo "[$(date +%T)] $*"; }
 . "$ROOT/ci/bounded.sh"
+. "$ROOT/ci/app-run.sh"
 DUO="python3 $ROOT/ci/duo-kit/duo.py"
 : > "$REPORT"
 
@@ -31,7 +32,7 @@ else:
 export DUO_UDID="$UDID"
 log "stress $KIND/$LABEL on $UDID"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
-SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
+install_app "$UDID" "$APP" "$BUNDLE"
 simctl privacy "$UDID" grant photos-add "$BUNDLE" >/dev/null 2>&1 || log "photos-add grant failed"
 fold() { [ "$KIND" = duo ] && $DUO fold "$1" >/dev/null 2>&1; return 0; }
 TILT=(); [ "$KIND" = iphone ] && TILT=(-wall.tiltsim 1)
@@ -145,4 +146,5 @@ WREPS="$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -c "^${EXE
 } >> "$REPORT"
 log "SUMMARY $KIND/$LABEL: app gone $CRASHES, relaunched on return $RELAUNCH, ASan errors $SAN_A, TSan warnings $SAN_T, main-thread-checker $MTCN, app crash reports $REPS, widget crash reports $WREPS, livetest: $(grep -c 'livetest' "$REPORT") lines"
 simctl shutdown "$UDID" || true
+[ "$CRASHES" = 0 ] || { log "FAIL: the app was gone $CRASHES times"; exit 6; }
 exit 0

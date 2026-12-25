@@ -89,7 +89,7 @@ jobs:
           bash ci/qa-tour.sh "build/$APP.app" "$BUNDLE" out
       - name: Plain iPhone capture
         if: matrix.target == 'iphone' || matrix.target == 'iphone-max' || startsWith(matrix.target, 'iphone-ios') || matrix.target == 'ipad'
-        timeout-minutes: 60
+        timeout-minutes: 110  # an older iOS runtime may need several slow boots (BOOT_BUDGET in the script)
         env:
           SIM: ${{ matrix.target }}
         run: |

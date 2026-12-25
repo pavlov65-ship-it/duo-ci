@@ -13,6 +13,7 @@ DUO="python3 $ROOT/ci/duo-kit/duo.py"
 mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
 . "$ROOT/ci/bounded.sh"
+. "$ROOT/ci/app-run.sh"
 
 UDID="$(bounded 120 xcrun simctl list devices available -j | python3 -c '
 import json,sys
@@ -28,7 +29,7 @@ simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >
 log "booted"
 soft_keyboard_now "$UDID" 2>&1 | tee -a "$OUT/run.log"
 $DUO panels | tee -a "$OUT/run.log"
-SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
+install_app "$UDID" "$APP" "$BUNDLE"
 # Photos add-only access granted up front (wallpaper apps save stills / Live Photos without a prompt blocking the shots).
 simctl privacy "$UDID" grant photos-add "$BUNDLE" >/dev/null 2>&1 || log "photos-add grant failed"
 
@@ -62,7 +63,7 @@ scene() {  # name video args...
   $DUO orient portrait >/dev/null 2>&1
   $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 2
   simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
-  simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null || log "launch failed: $name"
+  launch_app "$UDID" "$BUNDLE" "$@" || log "launch failed: $name"
   sleep 5
   capture "$name-1-closed" both
   $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4
@@ -81,6 +82,7 @@ scene() {  # name video args...
     sleep 2
     $DUO record --out "$OUT" --name "$name-7-open" --panel inner wait:0.5 path:4:0:180 wait:2 2>&1 | tee -a "$OUT/run.log"
   fi
+  still_running "$name"
   # `-wall.livetest 1`: the app saved a Live Photo at launch; check the library has it as one (the shots show the app's own verdict)
   case " $* " in *" -wall.livetest 1 "*) photos_check;; esac
   # `-shot.home 1`: quit the app and shoot the home screen flat (the app icon)
@@ -109,3 +111,5 @@ bounded 120 xcrun simctl spawn "$UDID" log show --last 90m --style compact \
   --predicate "process == \"$(basename "$APP" .app)\" AND messageType == error AND subsystem != \"$(basename "$APP" .app)\"" 2>/dev/null \
   | tail -n 300 >> "$OUT/duo-app-log.txt" || true
 simctl shutdown "$UDID" || true
+[ "$(find "$OUT" -maxdepth 1 -name '*.png' | wc -l)" -gt 0 ] || { log "FAIL: no screenshots"; exit 4; }
+finish_run

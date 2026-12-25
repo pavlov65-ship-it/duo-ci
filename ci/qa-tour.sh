@@ -11,6 +11,7 @@ DUO="python3 $ROOT/ci/duo-kit/duo.py"
 mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
 . "$ROOT/ci/bounded.sh"
+. "$ROOT/ci/app-run.sh"
 
 UDID="$(bounded 120 xcrun simctl list devices available -j | python3 -c '
 import json,sys
@@ -23,7 +24,7 @@ export DUO_UDID="$UDID"
 log "Duo simulator $UDID"
 simctl boot "$UDID" 2>/dev/null; SIMCTL_LIMIT=600 simctl bootstatus "$UDID" -b >/dev/null
 log "booted"
-SIMCTL_LIMIT=300 simctl install "$UDID" "$APP"
+install_app "$UDID" "$APP" "$BUNDLE"
 
 capture() {  # name panel
   for try in 1 2 3; do
@@ -42,7 +43,7 @@ at() {  # wait until N s after launch
 
 $DUO orient portrait >/dev/null 2>&1
 $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 2
-simctl launch "$UDID" "$BUNDLE" -qa.dwell 2 -qa.card 30 >/dev/null || { log "launch failed"; exit 1; }
+launch_app "$UDID" "$BUNDLE" -qa.dwell 2 -qa.card 30 || { log "launch failed"; exit 6; }
 T0=$SECONDS
 at 7 "tour on the cover"
 capture qa-1-outer-hud cover
@@ -61,6 +62,7 @@ capture qa-6-link-stop inner
 simctl openurl "$UDID" 'tunnelbook://qa?dwell=3' || log "openurl start failed"
 at 136 "deep link restart"
 capture qa-7-link-start inner
+still_running "tour"
 ls -la "$OUT" | tee -a "$OUT/run.log"
 bounded 120 xcrun simctl spawn "$UDID" log show --last 30m --style compact \
   --predicate "subsystem == \"$(basename "$APP" .app)\"" 2>/dev/null | tail -n 1500 > "$OUT/qa-app-log.txt" || true
@@ -70,3 +72,4 @@ bounded 120 xcrun simctl spawn "$UDID" log show --last 30m --style compact \
   | tail -n 200 >> "$OUT/qa-app-log.txt" || true
 log "qa lines:"; grep -E ' qa ' "$OUT/qa-app-log.txt" | sed -E 's/^.*(qa )/\1/' | tail -n 60 | tee -a "$OUT/run.log"
 simctl shutdown "$UDID" || true
+finish_run
