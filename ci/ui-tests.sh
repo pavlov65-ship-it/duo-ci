@@ -1,10 +1,11 @@
 #!/bin/bash
 # The app's menu driven by real touches (XCUITest) on a simulator. The app is built by build-sim.sh and installed with
 # simctl; the tests (private repo, uitests/<App>/*.swift) are a UI test bundle of their own, wrapped by xcodegen.
-# Usage: ci/ui-tests.sh build/App.app com.example.app out/ TARGET   TARGET: ui-iphone | ui-small | ui-max | ui-ipad | ui-duo
+# Usage: ci/ui-tests.sh build/App.app com.example.app out/ TARGET   TARGET: ui-iphone | ui-small | ui-max | ui-ipad | ui-duo | ui-folds (Duo, only the folds)
 # Classes run as stages, because the script has to reset Photos access, set Reduce Motion or fold the Duo in between.
 set -uo pipefail
 APP="$1"; BUNDLE="$2"; OUT="${3:-out}"; T="$4"
+ONLY=""; [ "$T" != ui-folds ] || { T=ui-duo; ONLY=folds; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; NAME="$(basename "$APP" .app)"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 log() { echo "[$(date +%T)] $*" | tee -a "$OUT/run.log"; }
@@ -107,12 +108,20 @@ if [ "$T" = ui-lost ]; then
   done
 elif [ "$T" = ui-duo ]; then
   # pictures of the lit panel on request of the tests (they write NAME.want and wait until it is gone)
-  ( while :; do for w in "$OUT"/*.want; do [ -e "$w" ] || continue; n="$(basename "$w" .want)"; $DUO shot --name "$n" --out "$OUT" >/dev/null 2>&1; rm -f "$w"; done; sleep 0.3; done ) & WATCH=$!
-  POSE=""; stage A_FirstLaunch 300
+  ( while :; do for w in "$OUT"/*.want; do [ -e "$w" ] || continue; n="$(basename "$w" .want)"; $DUO shot --name "$n" --out "$OUT" >/dev/null 2>&1; rm -f "$w"; done
+    # and what else a test asks for (NAME.ask -> NAME.answer): a fold, or the number of items in Photos
+    for a in "$OUT"/*.ask; do [ -e "$a" ] || continue; c="$(cat "$a")"; r="?"
+      case "$c" in "fold "*) log "$c"; $DUO fold "${c#fold }" >/dev/null 2>&1; r="$?";; photos) r="$(library | sed -nE 's/.*library: ([0-9]+) assets.*/\1/p')";; esac
+      rm -f "$a"; echo "$r" > "${a%.ask}.tmp"; mv "${a%.ask}.tmp" "${a%.ask}.answer"; done
+    sleep 0.3; done ) & WATCH=$!
+  [ -n "$ONLY" ] || { POSE=""; stage A_FirstLaunch 300; }
   photos grant
-  POSE=cover stage G_Duo 1100
-  $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 1100
-  $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 1100
+  [ -n "$ONLY" ] || POSE=cover stage G_Duo 1100
+  ! grep -q "class H_DuoFolds" "$W"/*.swift || { $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE="" stage H_DuoFolds 1100; }
+  if [ -z "$ONLY" ]; then
+    $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 1100
+    $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 1100
+  fi
 else
   stage A_FirstLaunch 300
   if [ "$T" = ui-iphone ]; then
@@ -148,6 +157,7 @@ done
 # every report by name (a dead SpringBoard or backboardd takes the app with it), and how the system says our process ended
 ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | sed 's/^/report: /' | tail -n 60 | tee -a "$OUT/run.log"
 bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "eventMessage CONTAINS '$BUNDLE' AND (eventMessage CONTAINS[c] 'exited' OR eventMessage CONTAINS[c] 'jetsam' OR eventMessage CONTAINS[c] 'termination reason' OR eventMessage CONTAINS[c] 'watchdog')" 2>/dev/null | cut -c1-300 | tail -n 200 > "$OUT/exits-tree.txt"
+bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "process == '$NAME' AND category == 'wall'" 2>/dev/null | cut -c1-300 | tail -n 300 > "$OUT/app-tree.txt"
 cp "$W"/[A-Z]_*.log "$OUT/" 2>/dev/null
 echo "---- results"; cat "$OUT/results.tsv" 2>/dev/null
 P=$(grep -c "PASS" "$OUT/results.tsv" 2>/dev/null); F=$(grep -c "FAIL" "$OUT/results.tsv" 2>/dev/null)

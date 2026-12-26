@@ -13,7 +13,7 @@ on:
         description: private repo ref
         default: main
       mode:
-        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | store (App Store stills on the newest Pro Max, list ci-store-scenes.txt) | all (both, two parallel jobs) | release (all + an iOS 26 iPhone and an iPad, four jobs) | ios26 / ios18 (only that older-iOS iPhone job; Xcode 27.1 has no 18.x) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone) | qa (TunnelBook QA build with FOLDFRAME_QA, tour + HUD + summary card on both Duo displays, ci/qa-tour.sh) | ui (XCUITest of the menu, uitests/<APP>, ci/ui-tests.sh, five jobs) or one of ui-iphone ui-small ui-max ui-ipad ui-duo
+        description: duo or shots (Duo fold + capture) | iphone (plain iPhone capture) | store (App Store stills on the newest Pro Max, list ci-store-scenes.txt) | all (both, two parallel jobs) | release (all + an iOS 26 iPhone and an iPad, four jobs) | ios26 / ios18 (only that older-iOS iPhone job; Xcode 27.1 has no 18.x) | build (compile check) | api (hinge API of the SDK) | stress (ASan/TSan/plain lifecycle stress, ci/stress.sh, Duo + iPhone) | qa (TunnelBook QA build with FOLDFRAME_QA, tour + HUD + summary card on both Duo displays, ci/qa-tour.sh) | ui (XCUITest of the menu, uitests/<APP>, ci/ui-tests.sh, five jobs) or one of ui-iphone ui-small ui-max ui-ipad ui-duo ui-folds
         default: shots
   push:
     branches: [main]
