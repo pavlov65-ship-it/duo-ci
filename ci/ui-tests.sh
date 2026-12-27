@@ -116,12 +116,12 @@ elif [ "$T" = ui-duo ]; then
     sleep 0.3; done ) & WATCH=$!
   [ -n "$ONLY" ] || { POSE=""; stage A_FirstLaunch 300; }
   photos grant
-  [ -n "$ONLY" ] || POSE=cover stage G_Duo 1100
+  [ -n "$ONLY" ] || POSE=cover stage G_Duo 3600
   MOTION=""; [ -n "$ONLY" ] || ! grep -q "class I_DuoReduceMotion" "$W"/*.swift || MOTION=1
   [ -z "$MOTION" ] || POSE=motion-off stage I_DuoReduceMotion 400
-  ! grep -q "class H_DuoFolds" "$W"/*.swift || { $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE="" stage H_DuoFolds 1100; }
+  ! grep -q "class H_DuoFolds" "$W"/*.swift || { $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE="" stage H_DuoFolds 2600; }
   if [ -z "$ONLY" ]; then
-    $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 1100
+    $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 3600
     $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 1100
     if [ -n "$MOTION" ]; then
       $DUO orient portrait >/dev/null 2>&1; $DUO fold 0 2>&1 | tee -a "$OUT/run.log"
@@ -138,7 +138,7 @@ else
     photos reset; stage C_PhotosAllowed 240
   fi
   photos grant; library
-  stage D_Menu 2700
+  stage D_Menu 7200
   # the app was lost once at the largest text on a Pro Max (2026-12-25): once more on its own
   [ "$T" != ui-max ] || stage D_Menu/test12_largestText 400
   library

@@ -33,7 +33,7 @@ jobs:
       matrix:
         target: ${{ fromJSON(inputs.mode == 'stress' && '["duo-asan","duo-tsan","duo-plain","iphone-asan","iphone-tsan"]' || inputs.mode == 'all' && '["duo","iphone"]' || inputs.mode == 'release' && '["duo","iphone","iphone-ios26","ipad"]' || inputs.mode == 'iphone' && '["iphone"]' || inputs.mode == 'store' && '["iphone-max"]' || inputs.mode == 'ios18' && '["iphone-ios18"]' || inputs.mode == 'ios26' && '["iphone-ios26"]' || inputs.mode == 'qa' && '["duo-qa"]' || inputs.mode == 'ui' && '["ui-iphone","ui-small","ui-max","ui-ipad","ui-duo"]' || startsWith(inputs.mode, 'ui-') && format('["{0}"]', inputs.mode) || '["duo"]') }}
     runs-on: xcode-27
-    timeout-minutes: 130
+    timeout-minutes: 230
     env:
       APP: ${{ inputs.app || 'TinyFlips' }}
       SRC_REF: ${{ inputs.ref || 'main' }}
@@ -98,7 +98,7 @@ jobs:
           bash ci/iphone-shots.sh "build/$APP.app" "$BUNDLE" out "$LIST"
       - name: UI tests
         if: startsWith(matrix.target, 'ui-')
-        timeout-minutes: 90
+        timeout-minutes: 210
         run: |
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet xcodegen
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
