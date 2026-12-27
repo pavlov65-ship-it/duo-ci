@@ -7,11 +7,10 @@ on:
 permissions:
   contents: read
 concurrency: {group: merge-probe, cancel-in-progress: true}
-# iphone, duo and duo-lockedpair ran in 52109736428; the list below is what still has to run
 jobs:
   probe:
     name: ${{ matrix.job }}
-    strategy: {fail-fast: false, matrix: {job: [lab]}}
+    strategy: {fail-fast: false, matrix: {job: [iphone, small, ipad, duo, contents]}}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
@@ -22,43 +21,24 @@ jobs:
         with: {repository: pavlov65-ship-it/duo-toys, ref: exp/merge, ssh-key: '${{ secrets.DUO_TOYS_KEY }}', path: src, persist-credentials: false}
       - run: ln -s "$PWD/src/app" app && git -C src log --format=%h -1
       - name: UI tests, the app as it ships
-        if: matrix.job == 'iphone' || matrix.job == 'duo'
+        if: matrix.job != 'contents'
         run: |
           bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app none
           case ${{ matrix.job }} in
-            iphone) export ONLY_TESTS="D_Menu/test04_saveLiveAndSteps D_Menu/test28_lockedSaves D_Menu/test29_boughtScenesSave";;
-            duo) export ONLY_TESTS="G_Duo/test1_pose G_Duo/test4_lockedScene G_Duo/test5_savesAndLock";;
+            iphone) export ONLY_TESTS="D_Menu/test30_notADuo D_Menu/test29_boughtScenesSave D_Menu/test28_lockedSaves";;
+            small|ipad) export ONLY_TESTS="D_Menu/test30_notADuo";;
+            duo) export ONLY_TESTS="G_Duo/test7_savesRightAfterLaunch G_Duo/test5_savesAndLock";;
           esac
           bash ci/ui-tests.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ui-${{ matrix.job }}
-      - name: Bloom put on sale, so that a locked scene has a pair
-        if: matrix.job == 'duo-lockedpair'
+      - name: What a Release build by Xcode holds, and its size
+        if: matrix.job == 'contents'
         run: |
-          sed -i '' 's/title: "Bloom", pack: .free/title: "Bloom", pack: .one/' app/TunnelBook/WallScenes.swift && grep -c 'title: "Bloom", pack: .one' app/TunnelBook/WallScenes.swift
-          bash ci/build-sim.sh TunnelBook
-          LOCKED=1; export TEST_RUNNER_LOCKED_PAIR=$LOCKED ONLY_TESTS="G_Duo/test6_lockedPair"
-          bash ci/ui-tests.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ui-duo
-      - name: Contents, all Live Photos, the Shortcuts action
-        if: matrix.job == 'lab'
-        run: |
-          set -uo pipefail; rc=0
-          bash merge/xbuild.sh iphone || rc=1                       # Release build by Xcode, sources and resources picked as for the store
-          bash merge/contents.sh dd/Build/Products/Release-iphonesimulator/TunnelBook.app none || rc=1
-          bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app none || rc=1
-          cp app/TunnelBook/LiveTest/* app/TunnelBook/Resources/scenes/
-          EXTRA_DEFINES=FOLDFRAME_LIVETEST bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app testpage || rc=1
-          bash merge/lab.sh build/TunnelBook.app free 60 -wall.livelab 3 -wall.owned 0 || rc=1
-          sed -i '' 's/title: "Bloom", pack: .free/title: "Bloom", pack: .one/' app/TunnelBook/WallScenes.swift
-          mv build/TunnelBook.app build/keep.app
-          EXTRA_DEFINES=FOLDFRAME_LIVETEST bash ci/build-sim.sh TunnelBook || rc=1
-          bash merge/lab.sh build/TunnelBook.app sale-locked 60 -wall.livelab 3 -wall.owned 0 || rc=1
-          bash merge/lab.sh build/TunnelBook.app sale-owned 60 -wall.livelab 3 -wall.owned 1 || rc=1
-          grep -q '^action opened: Foldframe' out/free/log.txt && grep -q '^action closed: Foldframe' out/free/log.txt || { echo "action, free: FAIL"; rc=1; }
-          [ "$(grep -c '^action .* FAILED' out/sale-locked/log.txt)" = 2 ] || { echo "action, locked: FAIL"; rc=1; }
-          grep -q '^action closed: Foldframe' out/sale-owned/log.txt || { echo "action, owned: FAIL"; rc=1; }
-          mv build/keep.app build/TunnelBook.app
-          bash merge/lab.sh build/TunnelBook.app scenes 4200 -wall.livelab 2 || rc=1
-          [ "$(grep -c 'PHLivePhoto accepts' out/scenes/log.txt)" = 9 ] || { echo "not 9 Live Photos"; rc=1; }
-          exit $rc
+          rc=0; bash merge/xbuild.sh iphone || rc=1                 # sources and resources picked as for the store
+          A=dd/Build/Products/Release-iphonesimulator/TunnelBook.app
+          bash merge/contents.sh $A none || rc=1
+          echo "SIZE all: $(find $A -type f -exec stat -f %z {} + | awk '{s+=$1} END {printf "%.1f MB", s/1e6}')"
+          find $A -type f -exec stat -f '%z %N' {} + | sort -rn | head -n 12 | sed 's#dd/.*TunnelBook.app/##'
+          ditto -c -k --keepParent $A app.zip && echo "SIZE zipped: $(stat -f %z app.zip | awk '{printf "%.1f MB", $1/1e6}')"; exit $rc
       - name: Keep pictures and results
         if: always()
         run: |
