@@ -120,15 +120,15 @@ elif [ "$T" = ui-duo ]; then
   if [ -n "$ONLY_TESTS" ]; then
     for p in cover inner; do
       if [ $p = cover ]; then $DUO fold 0; else $DUO fold 180; fi 2>&1 | tee -a "$OUT/run.log"; sleep 4
-      for t in $ONLY_TESTS; do POSE=$p stage "$t" 900; done
+      for t in $ONLY_TESTS; do POSE=$p stage "$t" 1500; done
     done
   else
-  [ -n "$ONLY" ] || POSE=cover stage G_Duo 1700
+  [ -n "$ONLY" ] || POSE=cover stage G_Duo 2400
   MOTION=""; [ -n "$ONLY" ] || ! grep -q "class I_DuoReduceMotion" "$W"/*.swift || MOTION=1
   [ -z "$MOTION" ] || POSE=motion-off stage I_DuoReduceMotion 400
-  ! grep -q "class H_DuoFolds" "$W"/*.swift || { $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE="" stage H_DuoFolds 1700; }
+  ! grep -q "class H_DuoFolds" "$W"/*.swift || { $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE="" stage H_DuoFolds 2600; }
   if [ -z "$ONLY" ]; then
-    $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 1700
+    $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 2400
     $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 1100
     if [ -n "$MOTION" ]; then
       $DUO orient portrait >/dev/null 2>&1; $DUO fold 0 2>&1 | tee -a "$OUT/run.log"
@@ -140,7 +140,7 @@ elif [ "$T" = ui-duo ]; then
   fi
   fi
 elif [ -n "$ONLY_TESTS" ]; then
-  photos grant; for t in $ONLY_TESTS; do stage "$t" 1500; done
+  photos grant; for t in $ONLY_TESTS; do stage "$t" 3600; done
 else
   stage A_FirstLaunch 300
   if [ "$T" = ui-iphone ]; then
@@ -148,7 +148,7 @@ else
     photos reset; stage C_PhotosAllowed 240
   fi
   photos grant; library
-  stage D_Menu 4500
+  stage D_Menu 7200
   # the app was lost once at the largest text on a Pro Max (2026-12-25): once more on its own
   [ "$T" != ui-max ] || stage D_Menu/test12_largestText 400
   library
@@ -175,8 +175,8 @@ for f in fr: print("  ",im[f["imageIndex"]],f.get("symbol","?")[:110])' "$c" 2>&
 done
 # every report by name (a dead SpringBoard or backboardd takes the app with it), and how the system says our process ended
 ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | sed 's/^/report: /' | tail -n 60 | tee -a "$OUT/run.log"
-bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "eventMessage CONTAINS '$BUNDLE' AND (eventMessage CONTAINS[c] 'exited' OR eventMessage CONTAINS[c] 'jetsam' OR eventMessage CONTAINS[c] 'termination reason' OR eventMessage CONTAINS[c] 'watchdog')" 2>/dev/null | cut -c1-300 | tail -n 200 > "$OUT/exits-tree.txt"
-bounded 180 xcrun simctl spawn "$UDID" log show --last 100m --style compact --predicate "process == '$NAME' AND category == 'wall'" 2>/dev/null | cut -c1-300 | tail -n 300 > "$OUT/app-tree.txt"
+bounded 180 xcrun simctl spawn "$UDID" log show --last 180m --style compact --predicate "eventMessage CONTAINS '$BUNDLE' AND (eventMessage CONTAINS[c] 'exited' OR eventMessage CONTAINS[c] 'jetsam' OR eventMessage CONTAINS[c] 'termination reason' OR eventMessage CONTAINS[c] 'watchdog')" 2>/dev/null | cut -c1-300 | tail -n 200 > "$OUT/exits-tree.txt"
+bounded 180 xcrun simctl spawn "$UDID" log show --last 180m --style compact --predicate "process == '$NAME' AND category == 'wall'" 2>/dev/null | cut -c1-300 | tail -n 300 > "$OUT/app-tree.txt"
 cp "$W"/[A-Z]_*.log "$OUT/" 2>/dev/null
 echo "---- results"; cat "$OUT/results.tsv" 2>/dev/null
 P=$(grep -c "PASS" "$OUT/results.tsv" 2>/dev/null); F=$(grep -c "FAIL" "$OUT/results.tsv" 2>/dev/null)

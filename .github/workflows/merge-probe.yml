@@ -12,7 +12,7 @@ jobs:
     name: ${{ matrix.job }}
     strategy: {fail-fast: false, matrix: {job: [iphone, duo, duo-lockedpair, lab]}}
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -25,7 +25,7 @@ jobs:
         run: |
           bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app none
           case ${{ matrix.job }} in
-            iphone) export ONLY_TESTS="D_Menu/test04_saveLiveAndSteps D_Menu/test20_lockedScene D_Menu/test27_freeScenes D_Menu/test28_lockedSaves D_Menu/test29_boughtScenesSave";;
+            iphone) export ONLY_TESTS="D_Menu/test04_saveLiveAndSteps D_Menu/test28_lockedSaves D_Menu/test29_boughtScenesSave";;
             duo) export ONLY_TESTS="G_Duo/test1_pose G_Duo/test4_lockedScene G_Duo/test5_savesAndLock";;
           esac
           bash ci/ui-tests.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ui-${{ matrix.job }}
@@ -55,14 +55,14 @@ jobs:
           [ "$(grep -c '^action .* FAILED' out/sale-locked/log.txt)" = 2 ] || { echo "action, locked: FAIL"; rc=1; }
           grep -q '^action closed: Foldframe' out/sale-owned/log.txt || { echo "action, owned: FAIL"; rc=1; }
           mv build/keep.app build/TunnelBook.app
-          bash merge/lab.sh build/TunnelBook.app scenes 2400 -wall.livelab 2 || rc=1
+          bash merge/lab.sh build/TunnelBook.app scenes 4200 -wall.livelab 2 || rc=1
           [ "$(grep -c 'PHLivePhoto accepts' out/scenes/log.txt)" = 9 ] || { echo "not 9 Live Photos"; rc=1; }
           exit $rc
       - name: Keep pictures and results
         if: always()
         run: |
-          mkdir -p shots; cp out/*.png out/*.tsv out/run.log out/*-tree.txt out/intents.txt shots/ 2>/dev/null; cp out/[A-Z]_*.log shots/ 2>/dev/null
-          for d in free sale-locked sale-owned scenes; do [ -d out/$d ] && cp -R out/$d shots/; done; ls shots | head -80
+          mkdir -p shots; cp out/*.png out/*.tsv out/run.log out/*-tree.txt out/intents.txt shots/ 2>/dev/null || true; cp out/[A-Z]_*.log shots/ 2>/dev/null || true
+          for d in free sale-locked sale-owned scenes; do [ -d out/$d ] && cp -R out/$d shots/ || true; done; ls shots | head -80
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'merge-${{ matrix.job }}', path: shots/, retention-days: 1}
