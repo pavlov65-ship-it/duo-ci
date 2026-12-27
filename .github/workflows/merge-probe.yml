@@ -7,10 +7,11 @@ on:
 permissions:
   contents: read
 concurrency: {group: merge-probe, cancel-in-progress: true}
+# iphone, duo and duo-lockedpair ran in 52109736428; the list below is what still has to run
 jobs:
   probe:
     name: ${{ matrix.job }}
-    strategy: {fail-fast: false, matrix: {job: [iphone, duo, duo-lockedpair, lab]}}
+    strategy: {fail-fast: false, matrix: {job: [lab]}}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
