@@ -10,7 +10,7 @@ concurrency: {group: merge-probe, cancel-in-progress: true}
 jobs:
   probe:
     name: ${{ matrix.job }}
-    strategy: {fail-fast: false, matrix: {job: [iphone, small, ipad, duo, contents]}}
+    strategy: {fail-fast: false, matrix: {job: [iphone]}}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
@@ -25,7 +25,7 @@ jobs:
         run: |
           bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app none
           case ${{ matrix.job }} in
-            iphone) export ONLY_TESTS="D_Menu/test30_notADuo D_Menu/test29_boughtScenesSave D_Menu/test28_lockedSaves";;
+            iphone) export ONLY_TESTS="A_FirstLaunch E_ReduceMotion";;
             small|ipad) export ONLY_TESTS="D_Menu/test30_notADuo";;
             duo) export ONLY_TESTS="G_Duo/test7_savesRightAfterLaunch G_Duo/test5_savesAndLock";;
           esac

@@ -140,7 +140,11 @@ elif [ "$T" = ui-duo ]; then
   fi
   fi
 elif [ -n "$ONLY_TESTS" ]; then
-  photos grant; for t in $ONLY_TESTS; do stage "$t" 3600; done
+  for t in $ONLY_TESTS; do case $t in
+    A_FirstLaunch) stage $t 300;;                 # as in the full run: before Photos is granted
+    E_ReduceMotion) photos grant; simctl spawn "$UDID" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+      simctl shutdown "$UDID"; boot; stage $t 300;;
+    *) photos grant; stage "$t" 3600;; esac; done
 else
   stage A_FirstLaunch 300
   if [ "$T" = ui-iphone ]; then
