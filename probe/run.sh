@@ -14,11 +14,20 @@ for f in Control.mov Control.HEIC BasicCustom.mov BasicCustom.jpg; do
 done
 shasum -a 256 media/*
 xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
-xcrun simctl addmedia "$UDID" media/BasicCustom.jpg media/BasicCustom.mov; sleep 3
-xcrun simctl addmedia "$UDID" media/Control.HEIC media/Control.mov; sleep 3
-xcrun simctl spawn "$UDID" launchctl list | grep -i -E 'poster|wallpaper|mediaanalysis|photoanalysis' | tee "$OUT/daemons.txt"
-RR=$(xcrun simctl list -j runtimes | python3 -I -c 'import json,sys;print(max((r for r in json.load(sys.stdin)["runtimes"] if "iOS" in r["identifier"] and r["isAvailable"]),key=lambda r:[int(x) for x in r["version"].split(".")])["runtimeRoot"])')
-ls "$RR/Applications" "$RR/System/Library/CoreServices" 2>/dev/null | grep -i -E 'poster|wall|photo|shortcut|setting|preferences' | tee "$OUT/apps.txt"
+# our own pairs, made by the app itself (test page, -wall.livelab 1)
+BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' build/TunnelBook.app/Info.plist)"
+xcrun simctl install "$UDID" build/TunnelBook.app
+xcrun simctl launch "$UDID" "$BUNDLE" -wall.livelab 1 >/dev/null
+LAB="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents/livetest"
+for _ in $(seq 60); do [ -f "$LAB/log.txt" ] && break; sleep 4; done
+xcrun simctl io "$UDID" screenshot "$OUT/lab.png" >/dev/null 2>&1
+cp -R "$LAB" "$OUT/lab"; cat "$OUT/lab/log.txt"; find "$OUT/lab" -name letter.jpg -delete
+xcrun simctl terminate "$UDID" "$BUNDLE"
+add() { xcrun simctl addmedia "$UDID" "$@" && sleep 3; }
+mkdir -p media/lab; for v in A C E; do for f in "$OUT/lab/$v"/IMG_LIVE.*; do cp "$f" "media/lab/$v.${f##*.}"; done; done
+add media/BasicCustom.jpg media/BasicCustom.mov
+add media/lab/A.*; add media/lab/C.*; add media/lab/E.*
+add media/Control.HEIC media/Control.mov
 db() {
 python3 -I - "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Media/PhotoData/Photos.sqlite" <<'P' | tee "$OUT/db-$1.txt"
 import re,sqlite3,sys

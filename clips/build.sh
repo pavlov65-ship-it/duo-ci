@@ -15,12 +15,12 @@ for clip in 3s 1s cam; do
 import json,sys
 c=json.load(open("clips.json"))[sys.argv[1]]; s=json.load(open("sel.json")); print(c["key"]," ".join(str(s.index(f)) for f in c["frames"]))' $clip)
   while IFS='|' read -r N CROP SC; do
-    d=$F/$N; if [ ! -d $d ]; then mkdir -p $d; ffmpeg -nostdin -v error -y -i $F/sel.mkv -vf "crop=$CROP,scale=$SC:flags=lanczos" -fps_mode passthrough -start_number 0 $d/%03d.png; [ $(ls $d | wc -l) = $(python3 -I -c "import json;print(len(json.load(open('sel.json'))))") ] || { echo "frame count wrong in $N"; exit 1; }; fi
+    d=$F/$N; if [ ! -d $d ]; then mkdir -p $d; ffmpeg -nostdin -v error -y -i $F/sel.mkv -vf "crop=$CROP,scale=$SC:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp" -fps_mode passthrough -start_number 0 $d/%03d.png; [ $(ls $d | wc -l) = $(python3 -I -c "import json;print(len(json.load(open('sel.json'))))") ] || { echo "frame count wrong in $N"; exit 1; }; fi
     : > $F/l.txt; for i in $LIST; do printf "file '%s'\nduration 0.0333333\n" $d/$(printf %03d $i).png >> $F/l.txt; done
     # ponytail: only the 1 s phone clip is used, no 1 s wide one
     case "$clip-$N" in 1s-wide|cam-wide) continue;; esac
     ROT=""; [ $clip = cam ] && ROT="transpose=cclock,"   # stored sideways like the camera
-    ffmpeg -nostdin -v error -y -r 30 -f concat -safe 0 -i $F/l.txt -vf "settb=1/30,setpts=N,${ROT}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1" -r 30 \
+    ffmpeg -nostdin -v error -y -r 30 -f concat -safe 0 -i $F/l.txt -vf "settb=1/30,setpts=N,${ROT}scale=out_color_matrix=bt709:out_range=tv:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp,format=yuv420p,setsar=1" -r 30 \
       -frames:v $(echo $LIST | wc -w) -c:v libx265 -preset slow -crf 14 -profile:v main -x265-params bframes=0:keyint=30:log-level=error:colorprim=bt709:transfer=bt709:colormatrix=bt709 \
       -color_primaries bt709 -color_trc bt709 -colorspace bt709 -tag:v hvc1 -an -map_metadata -1 -video_track_timescale 600 -movflags +faststart out/bloom_${N}_$clip.mov
     KF=$(echo $LIST | cut -d' ' -f$((KEY+1)))
