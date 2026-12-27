@@ -1,0 +1,23 @@
+name: livewall-look
+# Shots of the new Live Photo preview and steps, and the Shortcuts action, in the simulators. Branch livewall only.
+on:
+  push:
+    branches: [livewall]
+    paths: ['look/**', '.github/workflows/livewall-look.yml']
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy: {fail-fast: false, matrix: {sim: [duo, iphone]}}
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: sudo xcode-select -s /Applications/Xcode_27.1.app && (command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet xcodegen)
+      - uses: actions/checkout@v4
+        with: {repository: pavlov65-ship-it/duo-toys, ref: exp/livewall, ssh-key: '${{ secrets.DUO_TOYS_KEY }}', path: src, persist-credentials: false}
+      - run: ln -s "$PWD/src/app" app && bash look/run.sh ${{ matrix.sim }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'look-${{ matrix.sim }}', path: out/, retention-days: 2}
