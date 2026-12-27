@@ -117,10 +117,19 @@ elif [ "$T" = ui-duo ]; then
   [ -n "$ONLY" ] || { POSE=""; stage A_FirstLaunch 300; }
   photos grant
   [ -n "$ONLY" ] || POSE=cover stage G_Duo 1100
+  MOTION=""; [ -n "$ONLY" ] || ! grep -q "class I_DuoReduceMotion" "$W"/*.swift || MOTION=1
+  [ -z "$MOTION" ] || POSE=motion-off stage I_DuoReduceMotion 400
   ! grep -q "class H_DuoFolds" "$W"/*.swift || { $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE="" stage H_DuoFolds 1100; }
   if [ -z "$ONLY" ]; then
     $DUO fold 180 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=inner stage G_Duo 1100
     $DUO orient landscape-left 2>&1 | tee -a "$OUT/run.log"; $DUO fold 90 2>&1 | tee -a "$OUT/run.log"; sleep 4; POSE=desk stage G_Duo 1100
+    if [ -n "$MOTION" ]; then
+      $DUO orient portrait >/dev/null 2>&1; $DUO fold 0 2>&1 | tee -a "$OUT/run.log"
+      simctl spawn "$UDID" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+      simctl shutdown "$UDID"; boot; log "rebooted, Reduce Motion on"
+      $DUO orient portrait >/dev/null 2>&1; $DUO fold 0 2>&1 | tee -a "$OUT/run.log"; sleep 4
+      POSE=motion-on stage I_DuoReduceMotion 500
+    fi
   fi
 else
   stage A_FirstLaunch 300
