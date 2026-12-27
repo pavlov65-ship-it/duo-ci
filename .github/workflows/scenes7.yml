@@ -1,0 +1,42 @@
+name: scenes7
+# Every scene's Live Photo saved on an iPhone and on the Duo, and the lock in front of it (duo-toys exp/scenes7).
+# Free standard runner, branch scenes7 only.
+on:
+  push:
+    branches: [scenes7]
+permissions:
+  contents: read
+concurrency: {group: scenes7, cancel-in-progress: true}
+jobs:
+  saves:
+    name: ${{ matrix.kind }}
+    strategy: {fail-fast: false, matrix: {kind: [iphone, duo]}}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: sudo xcode-select -s /Applications/Xcode_27.1.app && (command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet xcodegen)
+      - uses: actions/checkout@v4
+        with: {repository: pavlov65-ship-it/duo-toys, ref: exp/scenes7, ssh-key: '${{ secrets.DUO_TOYS_KEY }}', path: src, persist-credentials: false}
+      - run: ln -s "$PWD/src/app" app && git -C src log --format=%h -1
+      - run: bash ci/build-sim.sh TunnelBook && du -sk build/TunnelBook.app
+      - name: Save every scene
+        run: bash scenes7/saves.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ${{ matrix.kind }}
+      - name: The lock
+        if: always()
+        run: |
+          case ${{ matrix.kind }} in
+            iphone) export ONLY_TESTS="D_Menu/test04_saveLiveAndSteps D_Menu/test28_lockedSaves";;
+            duo) export ONLY_TESTS="G_Duo/test5_savesAndLock";;
+          esac
+          bash ci/ui-tests.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ui-${{ matrix.kind }}
+      - name: Keep files and results
+        if: always()
+        run: |
+          mkdir -p shots; cp -R out/saved shots/ 2>/dev/null || true
+          cp out/*.png out/*.tsv out/run.log shots/ 2>/dev/null || true; cp out/[A-Z]_*.log shots/ 2>/dev/null || true
+          ls shots shots/saved | head -80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'scenes7-${{ matrix.kind }}', path: shots/, retention-days: 1}

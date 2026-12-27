@@ -309,8 +309,6 @@ YML
     -destination 'generic/platform=iOS' -derivedDataPath "$BUILD/dd" -archivePath "$BUILD/$APP.xcarchive" \
     archive > "$BUILD/archive.log" 2>&1 || fail "archive" "$BUILD/archive.log"
   ents_check "archive" "$BUILD/$APP.xcarchive/Products/Applications"
-  local internal=""   # a Live Photo test build can never go to the App Store
-  [[ " ${EXTRA_DEFINES:-} " == *" FOLDFRAME_LIVETEST "* ]] && internal="<key>testFlightInternalTestingOnly</key><true/>"
   cat > "$BUILD/ExportOptions.plist" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -322,7 +320,7 @@ YML
 <key>signingCertificate</key><string>Apple Distribution</string>
 <key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$pname</string>$wprof</dict>
 <key>uploadSymbols</key><true/>
-<key>manageAppVersionAndBuildNumber</key><false/>$internal
+<key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 XML
   xcodebuild -exportArchive -archivePath "$BUILD/$APP.xcarchive" -exportPath "$BUILD/export" \

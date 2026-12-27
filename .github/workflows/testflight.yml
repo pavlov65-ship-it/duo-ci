@@ -27,10 +27,6 @@ on:
         description: keep the IPA as an encrypted artifact without the QA flag (= the store code, for a real-device check on a farm); never uploaded to Apple
         type: boolean
         default: false
-      livetest:
-        description: Live Photo test page (TunnelBook only, FOLDFRAME_LIVETEST); goes to TestFlight marked internal testing only, so it can't be put on the App Store
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -45,7 +41,7 @@ jobs:
       APP: ${{ inputs.app || 'TinyFlips' }}
       # Foldframe's widget reads the watched scene through the App Group: no group -> fail, never ship without it
       REQUIRE_APP_GROUP: ${{ inputs.app == 'TunnelBook' && '1' || '0' }}
-      EXTRA_DEFINES: ${{ inputs.qa == true && 'FOLDFRAME_QA' || inputs.livetest == true && 'FOLDFRAME_LIVETEST' || '' }}
+      EXTRA_DEFINES: ${{ inputs.qa == true && 'FOLDFRAME_QA' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,7 +60,6 @@ jobs:
           test -f "app/$APP/Info.plist"
           echo "app $APP @ $(git -C src rev-parse --short HEAD)"
           if [ -n "$EXTRA_DEFINES" ] && [ "$APP" != TunnelBook ]; then echo "qa is for TunnelBook only"; exit 1; fi
-          if [ "$EXTRA_DEFINES" = FOLDFRAME_LIVETEST ]; then cp "app/$APP/LiveTest/"* "app/$APP/Resources/scenes/"; fi
       - name: Xcode 27.1 and xcodegen
         run: |
           sudo xcode-select -s /Applications/Xcode_27.1.app
