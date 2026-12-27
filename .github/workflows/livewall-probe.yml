@@ -1,0 +1,21 @@
+name: livewall-probe
+# Can a simulator tell a Live Photo the Lock Screen accepts from one it refuses? Free standard runner, branch livewall only.
+on:
+  push:
+    branches: [livewall]
+    paths: ['probe/**', '.github/workflows/livewall-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy: {fail-fast: false, matrix: {sim: [iphone, duo]}}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: sudo xcode-select -s /Applications/Xcode_27.1.app && (command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet xcodegen)
+      - run: bash probe/run.sh ${{ matrix.sim }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'probe-${{ matrix.sim }}', path: out/, retention-days: 2}
