@@ -1,0 +1,68 @@
+name: merge-probe
+# Where the purchase lock meets saving (duo-toys exp/merge). Free standard runner, branch merge only.
+on:
+  push:
+    branches: [merge]
+    paths: ['merge/**', '.github/workflows/merge-probe.yml']
+permissions:
+  contents: read
+concurrency: {group: merge-probe, cancel-in-progress: true}
+jobs:
+  probe:
+    name: ${{ matrix.job }}
+    strategy: {fail-fast: false, matrix: {job: [iphone, duo, duo-lockedpair, lab]}}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: sudo xcode-select -s /Applications/Xcode_27.1.app && (command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet xcodegen)
+      - uses: actions/checkout@v4
+        with: {repository: pavlov65-ship-it/duo-toys, ref: exp/merge, ssh-key: '${{ secrets.DUO_TOYS_KEY }}', path: src, persist-credentials: false}
+      - run: ln -s "$PWD/src/app" app && git -C src log --format=%h -1
+      - name: UI tests, the app as it ships
+        if: matrix.job == 'iphone' || matrix.job == 'duo'
+        run: |
+          bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app none
+          case ${{ matrix.job }} in
+            iphone) export ONLY_TESTS="D_Menu/test04_saveLiveAndSteps D_Menu/test20_lockedScene D_Menu/test27_freeScenes D_Menu/test28_lockedSaves D_Menu/test29_boughtScenesSave";;
+            duo) export ONLY_TESTS="G_Duo/test1_pose G_Duo/test4_lockedScene G_Duo/test5_savesAndLock";;
+          esac
+          bash ci/ui-tests.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ui-${{ matrix.job }}
+      - name: Bloom put on sale, so that a locked scene has a pair
+        if: matrix.job == 'duo-lockedpair'
+        run: |
+          sed -i '' 's/title: "Bloom", pack: .free/title: "Bloom", pack: .one/' app/TunnelBook/WallScenes.swift && grep -c 'title: "Bloom", pack: .one' app/TunnelBook/WallScenes.swift
+          bash ci/build-sim.sh TunnelBook
+          LOCKED=1; export TEST_RUNNER_LOCKED_PAIR=$LOCKED ONLY_TESTS="G_Duo/test6_lockedPair"
+          bash ci/ui-tests.sh build/TunnelBook.app com.yaropvlv.tunnelbook out ui-duo
+      - name: Contents, all Live Photos, the Shortcuts action
+        if: matrix.job == 'lab'
+        run: |
+          set -uo pipefail; rc=0
+          bash merge/xbuild.sh iphone || rc=1                       # Release build by Xcode, sources and resources picked as for the store
+          bash merge/contents.sh dd/Build/Products/Release-iphonesimulator/TunnelBook.app none || rc=1
+          bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app none || rc=1
+          cp app/TunnelBook/LiveTest/* app/TunnelBook/Resources/scenes/
+          EXTRA_DEFINES=FOLDFRAME_LIVETEST bash ci/build-sim.sh TunnelBook && bash merge/contents.sh build/TunnelBook.app testpage || rc=1
+          bash merge/lab.sh build/TunnelBook.app free 60 -wall.livelab 3 -wall.owned 0 || rc=1
+          sed -i '' 's/title: "Bloom", pack: .free/title: "Bloom", pack: .one/' app/TunnelBook/WallScenes.swift
+          mv build/TunnelBook.app build/keep.app
+          EXTRA_DEFINES=FOLDFRAME_LIVETEST bash ci/build-sim.sh TunnelBook || rc=1
+          bash merge/lab.sh build/TunnelBook.app sale-locked 60 -wall.livelab 3 -wall.owned 0 || rc=1
+          bash merge/lab.sh build/TunnelBook.app sale-owned 60 -wall.livelab 3 -wall.owned 1 || rc=1
+          grep -q '^action opened: Foldframe' out/free/log.txt && grep -q '^action closed: Foldframe' out/free/log.txt || { echo "action, free: FAIL"; rc=1; }
+          [ "$(grep -c '^action .* FAILED' out/sale-locked/log.txt)" = 2 ] || { echo "action, locked: FAIL"; rc=1; }
+          grep -q '^action closed: Foldframe' out/sale-owned/log.txt || { echo "action, owned: FAIL"; rc=1; }
+          mv build/keep.app build/TunnelBook.app
+          bash merge/lab.sh build/TunnelBook.app scenes 2400 -wall.livelab 2 || rc=1
+          [ "$(grep -c 'PHLivePhoto accepts' out/scenes/log.txt)" = 9 ] || { echo "not 9 Live Photos"; rc=1; }
+          exit $rc
+      - name: Keep pictures and results
+        if: always()
+        run: |
+          mkdir -p shots; cp out/*.png out/*.tsv out/run.log out/*-tree.txt out/intents.txt shots/ 2>/dev/null; cp out/[A-Z]_*.log shots/ 2>/dev/null
+          for d in free sale-locked sale-owned scenes; do [ -d out/$d ] && cp -R out/$d shots/; done; ls shots | head -80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'merge-${{ matrix.job }}', path: shots/, retention-days: 1}
