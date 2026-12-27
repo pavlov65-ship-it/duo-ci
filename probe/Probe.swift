@@ -42,4 +42,13 @@ final class Probe: XCTestCase {
             app.terminate(); sleep(2); app.launch(); sleep(6)
         }
     }
+    /// The cover sheet (pulled from the top edge) shows the Lock Screen's clock and wallpaper: closed and open Duo
+    func test4_coverSheet() {
+        let tag = ProcessInfo.processInfo.environment["POSE"] ?? "x"
+        XCUIDevice.shared.press(.home); sleep(2)
+        for (i, x) in [0.15, 0.5].enumerated() {
+            sb.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.002)).press(forDuration: 0.1, thenDragTo: sb.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.8)))
+            sleep(3); snap("sheet-\(tag)-\(i)", sb)
+        }
+    }
 }

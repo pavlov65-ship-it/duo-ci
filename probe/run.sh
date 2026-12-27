@@ -55,6 +55,14 @@ Y
 (cd ui && xcodegen generate --quiet)
 export TEST_RUNNER_SHOTS="$OUT"
 xcodebuild -project ui/P.xcodeproj -scheme PUI -destination "id=$UDID" -derivedDataPath dd test > "$OUT/test.log" 2>&1
+if [ "$T" = duo ]; then
+  export ROOT="$PWD" DUO_UDID="$UDID"; DUO="python3 $ROOT/ci/duo-kit/duo.py"
+  for deg in 0 180; do
+    $DUO fold $deg; sleep 4
+    TEST_RUNNER_POSE=$deg xcodebuild -project ui/P.xcodeproj -scheme PUI -destination "id=$UDID" -derivedDataPath dd test -only-testing:PUI/Probe/test4_coverSheet > "$OUT/test-$deg.log" 2>&1
+    $DUO shot "$OUT" "pose-$deg" || $DUO shot --help
+  done
+fi
 grep -E "error:|Test Case .*(passed|failed)" "$OUT/test.log" | cut -c1-220 | head -30
 db after
 ls "$OUT"; exit 0

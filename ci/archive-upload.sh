@@ -320,7 +320,7 @@ YML
 <key>signingCertificate</key><string>Apple Distribution</string>
 <key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$pname</string>$wprof</dict>
 <key>uploadSymbols</key><true/>
-<key>manageAppVersionAndBuildNumber</key><false/>
+<key>manageAppVersionAndBuildNumber</key><false/>$(case " ${EXTRA_DEFINES:-} " in *" FOLDFRAME_LIVETEST "*) echo "<key>testFlightInternalTestingOnly</key><true/>";; esac)
 </dict></plist>
 XML
   xcodebuild -exportArchive -archivePath "$BUILD/$APP.xcarchive" -exportPath "$BUILD/export" \
