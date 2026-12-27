@@ -15,7 +15,7 @@ for clip in 3s 1s cam; do
 import json,sys
 c=json.load(open("clips.json"))[sys.argv[1]]; s=json.load(open("sel.json")); print(c["key"]," ".join(str(s.index(f)) for f in c["frames"]))' $clip)
   while IFS='|' read -r N CROP SC; do
-    d=$F/$N; if [ ! -d $d ]; then mkdir -p $d; ffmpeg -nostdin -v error -y -i $F/sel.mkv -vf "crop=$CROP,scale=$SC:flags=lanczos" -start_number 0 $d/%03d.png; fi
+    d=$F/$N; if [ ! -d $d ]; then mkdir -p $d; ffmpeg -nostdin -v error -y -i $F/sel.mkv -vf "crop=$CROP,scale=$SC:flags=lanczos" -fps_mode passthrough -start_number 0 $d/%03d.png; [ $(ls $d | wc -l) = $(python3 -I -c "import json;print(len(json.load(open('sel.json'))))") ] || { echo "frame count wrong in $N"; exit 1; }; fi
     : > $F/l.txt; for i in $LIST; do printf "file '%s'\nduration 0.0333333\n" $d/$(printf %03d $i).png >> $F/l.txt; done
     # ponytail: only the 1 s phone clip is used, no 1 s wide one
     case "$clip-$N" in 1s-wide|cam-wide) continue;; esac
