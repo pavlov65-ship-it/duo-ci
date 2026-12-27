@@ -1,0 +1,21 @@
+name: livewall-clips
+# Bloom wallpaper clips and stills from the public Pixabay take, on a free standard runner (branch livewall only).
+on:
+  push:
+    branches: [livewall]
+    paths: ['clips/**', '.github/workflows/livewall-clips.yml']
+permissions:
+  contents: read
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: curl -sfL -A 'Mozilla/5.0' -o clips/119286.mp4 "$URL" && ls -la clips
+        env: {URL: 'https://cdn.pixabay.com/video/2022/06/04/119286-717336865_large.mp4'}
+      - run: bash clips/build.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: clips, path: clips/out/, retention-days: 1}
