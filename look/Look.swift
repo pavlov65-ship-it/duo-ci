@@ -33,6 +33,8 @@ final class Look: XCTestCase {
         snap("sc0", s)
         for l in ["Create Shortcut", "New Shortcut", "Add"] where tap(s, l, 3) { break }
         snap("sc1", s)
+        _ = tap(s, "Editor"); sleep(3) // iOS 27 opens on "Describe a shortcut"
+        snap("sc1b", s)
         let f = s.searchFields.firstMatch
         if !f.waitForExistence(timeout: 5) { for l in ["Search Actions", "Add Action"] where tap(s, l, 3) { break } }
         if f.waitForExistence(timeout: 5) { f.tap(); f.typeText("Foldframe"); sleep(4) }

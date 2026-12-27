@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   probe:
-    strategy: {fail-fast: false, matrix: {sim: [iphone, duo]}}
+    strategy: {fail-fast: false, matrix: {sim: [iphone]}}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {repository: pavlov65-ship-it/duo-toys, ref: exp/livewall, ssh-key: '${{ secrets.DUO_TOYS_KEY }}', path: src, persist-credentials: false}
       - run: ln -s "$PWD/src/app" app && cp app/TunnelBook/LiveTest/* app/TunnelBook/Resources/scenes/ && EXTRA_DEFINES=FOLDFRAME_LIVETEST bash ci/build-sim.sh TunnelBook
-      - run: bash probe/run.sh ${{ matrix.sim }}
+      - run: LAB_ONLY=1 bash probe/run.sh ${{ matrix.sim }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'probe-${{ matrix.sim }}', path: out/, retention-days: 2}

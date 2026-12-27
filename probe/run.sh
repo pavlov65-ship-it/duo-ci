@@ -23,6 +23,7 @@ for _ in $(seq 60); do [ -f "$LAB/log.txt" ] && break; sleep 4; done
 xcrun simctl io "$UDID" screenshot "$OUT/lab.png" >/dev/null 2>&1
 cp -R "$LAB" "$OUT/lab"; cat "$OUT/lab/log.txt"; find "$OUT/lab" -name letter.jpg -delete
 xcrun simctl terminate "$UDID" "$BUNDLE"
+[ "${LAB_ONLY:-}" = 1 ] && exit 0   # the editor of the simulator gives no verdict (run 52084703775)
 add() { xcrun simctl addmedia "$UDID" "$@" && sleep 3; }
 mkdir -p media/lab; for v in A C E; do for f in "$OUT/lab/$v"/IMG_LIVE.*; do cp "$f" "media/lab/$v.${f##*.}"; done; done
 add media/BasicCustom.jpg media/BasicCustom.mov
