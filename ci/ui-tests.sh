@@ -134,8 +134,8 @@ elif [ "$T" = ui-duo ]; then
 else
   stage A_FirstLaunch 300
   if [ "$T" = ui-iphone ]; then
-    photos reset; stage B_PhotosDenied 300
-    photos reset; stage C_PhotosAllowed 240
+    photos reset; stage B_PhotosDenied 900
+    photos reset; stage C_PhotosAllowed 600
   fi
   photos grant; library
   stage D_Menu 7200
