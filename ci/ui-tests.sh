@@ -109,6 +109,7 @@ if grep -q "class W_Shots" "$W"/*.swift; then  # pictures only, branch widget9-s
       sleep 0.3; done ) & WATCH=$!
   fi
   stage W_Shots 3000
+  bounded 180 xcrun simctl spawn "$UDID" log show --last 25m --style compact --predicate 'eventMessage CONTAINS[c] "too large" OR eventMessage CONTAINS[c] "archival failed"' 2>/dev/null | grep -i "widget\|image" | cut -c1-260 | tail -n 25 | while read -r l; do log "SYS $l"; done || true
 elif [ "$T" = ui-lost ]; then
   # one test, many times: was the app lost by itself or did the simulator go down (2026-12-25, once at the largest text)?
   photos grant
