@@ -50,6 +50,7 @@ jobs:
         run: |
           case "$MODE" in *[!a-z0-9]*|'') exit 1;; esac
           BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "build/$APP.app/Info.plist")"
+          if [ "$MODE" = ui ]; then bash ci/takes/takes-ui.sh "build/$APP.app" "$BUNDLE" out; exit; fi
           bash ci/takes/takes.sh "build/$APP.app" "$BUNDLE" out "ci/takes/$MODE.txt"
       - uses: actions/upload-artifact@v4
         if: always()
