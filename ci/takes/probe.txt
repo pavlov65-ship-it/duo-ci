@@ -1,0 +1,4 @@
+# start 24 deg: nearly closed, the inner screen is still lit
+bloom-h264|h264|bloom|portrait|0 24 1 24 5 180 8 180 10 90 13 90
+bloom-hevc|hevc|bloom|portrait|0 24 1 24 5 180 8 180 10 90 13 90
+bloom-slow4|h264|bloom|portrait|0 24 1 24 17 180 18 180
