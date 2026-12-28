@@ -41,6 +41,7 @@ log "tests built"
 load() { sysctl -n vm.loadavg | awk '{print $2}'; }
 quiet() { local i=0; while [ "$i" -lt "$1" ] && awk "BEGIN{exit !($(load)>2.5)}"; do sleep 10; i=$((i+1)); done; log "load $(load) after $((i*10)) s"; }
 quiet 30
+top -l 2 -o cpu -n 14 -stats pid,command,cpu 2>/dev/null | tail -n 14 | tee -a "$OUT/run.log"
 port() { $DUO panels | awk '$1=="inner"{print $2}'; }
 rec() {
   : > "$OUT/rec.txt"
