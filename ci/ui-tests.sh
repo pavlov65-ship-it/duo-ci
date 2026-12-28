@@ -98,7 +98,18 @@ print(f"photos library: {t} assets, {l or 0} Live Photos")' "$HOME/Library/Devel
 }
 
 library
-if [ "$T" = ui-lost ]; then
+log "text size of this simulator: $(simctl ui "$UDID" content_size 2>/dev/null)"
+if grep -q "class W_Shots" "$W"/*.swift; then  # pictures only, branch widget9-shots
+  photos grant
+  if [ "$T" = ui-duo ]; then
+    ( while :; do for w in "$OUT"/*.want; do [ -e "$w" ] || continue; n="$(basename "$w" .want)"; $DUO shot --name "$n" --out "$OUT" >/dev/null 2>&1; rm -f "$w"; done
+      for a in "$OUT"/*.ask; do [ -e "$a" ] || continue; c="$(cat "$a")"; r="?"
+        case "$c" in "fold "*) log "$c"; $DUO fold "${c#fold }" >/dev/null 2>&1; r="$?";; esac
+        rm -f "$a"; echo "$r" > "${a%.ask}.tmp"; mv "${a%.ask}.tmp" "${a%.ask}.answer"; done
+      sleep 0.3; done ) & WATCH=$!
+  fi
+  stage W_Shots 3000
+elif [ "$T" = ui-lost ]; then
   # one test, many times: was the app lost by itself or did the simulator go down (2026-12-25, once at the largest text)?
   photos grant
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -143,7 +154,11 @@ else
   [ "$T" != ui-max ] || stage D_Menu/test12_largestText 400
   library
   if [ "$T" = ui-iphone ]; then
-    stage F_Widget 420
+    # the widget's letters are measured in the picture at the largest ordinary text size (they once grew with it, 2026-12-28)
+    SIZE0="$(simctl ui "$UDID" content_size 2>/dev/null)"; log "text size: $SIZE0"
+    simctl ui "$UDID" content_size extra-extra-extra-large; log "text size now: $(simctl ui "$UDID" content_size 2>/dev/null)"
+    stage F_Widget 1200
+    simctl ui "$UDID" content_size "${SIZE0:-large}"
     G="$(bounded 60 xcrun simctl get_app_container "$UDID" "$BUNDLE" groups 2>/dev/null | awk '{print $2}' | head -n 1)"
     [ -n "$G" ] && log "App Group says: $(plutil -p "$G"/Library/Preferences/*.plist 2>/dev/null | grep widget)"
     simctl spawn "$UDID" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
