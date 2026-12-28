@@ -1,0 +1,55 @@
+name: asset-pack
+# One release of Foldframe scenes (packs/<name> in the private repo) -> two Apple-hosted asset packs in App Store Connect.
+# It ends in internal TestFlight testing; nothing here sends anything to review. How to use it: research/duo/PACKS.md.
+# Never add pull_request / pull_request_target triggers (secrets + untrusted code).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: private repo ref with packs/<name>
+        default: main
+      name:
+        description: release name = folder under packs/ (small letters and digits; an id can never be used again once archived)
+        required: true
+      upload:
+        description: send to App Store Connect (off = only pack, a dry run)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: asset-pack
+  cancel-in-progress: false
+jobs:
+  pack:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      NAME: ${{ inputs.name }}
+    steps:
+      - name: Private app source
+        uses: actions/checkout@v4
+        with:
+          repository: pavlov65-ship-it/duo-toys
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.DUO_TOYS_KEY }}
+          path: src
+          persist-credentials: false
+      - name: Lay out and pack
+        run: |
+          case "$NAME" in *[!a-z0-9]*|'') echo "bad release name"; exit 1;; esac
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          python3 -I src/packs/pack.py stage "src/packs/$NAME" out
+          mkdir aar
+          for p in out/*; do
+            id="${p##*/}"
+            (cd "$p" && xcrun ba-package manifest.json -o "$GITHUB_WORKSPACE/aar/$id.aar")
+            ls -l "aar/$id.aar" | awk '{print $5, $9}'
+          done
+      - name: Send to App Store Connect (internal testing only)
+        if: ${{ inputs.upload }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: python3 -I src/packs/send.py 6845465830 aar/*.aar

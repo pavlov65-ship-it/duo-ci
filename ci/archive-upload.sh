@@ -15,7 +15,7 @@ WORK="${RUNNER_TEMP:?}/tf-signing"
 KEYCHAIN="$WORK/tf.keychain-db"
 PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 PB=/usr/libexec/PlistBuddy
-BUNDLE=""; WBUNDLE=""; GROUP=""
+BUNDLE=""; WBUNDLE=""; PBUNDLE=""; GROUP=""
 # REQUIRE_APP_GROUP=1 (testflight.yml sets it for TunnelBook): the build fails unless the app and the widget
 # extension are both signed with the App Group (build 11 shipped without it after an ASC API timeout).
 REQUIRE_APP_GROUP="${REQUIRE_APP_GROUP:-0}"
@@ -23,6 +23,8 @@ if [ -f "$SRC/Info.plist" ]; then
   BUNDLE="$($PB -c 'Print :CFBundleIdentifier' "$SRC/Info.plist")"
   # widget extension (app/<APP>/Widgets), optional
   if [ -f "$SRC/Widgets/Info.plist" ]; then WBUNDLE="$($PB -c 'Print :CFBundleIdentifier' "$SRC/Widgets/Info.plist")"; fi
+  # asset pack downloader extension (app/<APP>/Downloader, an ExtensionKit extension), optional; needs the App Group
+  if [ -f "$SRC/Downloader/Info.plist" ]; then PBUNDLE="$($PB -c 'Print :CFBundleIdentifier' "$SRC/Downloader/Info.plist")"; fi
   # App Group shared by app and widgets
   GROUP="$($PB -c 'Print :com.apple.security.application-groups:0' "$SRC/$APP.entitlements" 2>/dev/null || true)"
 fi
@@ -111,8 +113,8 @@ signing() {
   # Profiles for the app and the widget extension from the App Store Connect API (ci/asc-profiles.py);
   # without the API key, the stored app profile and no widget extension.
   if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8:-}" ] \
-     && { [ "$REQUIRE_APP_GROUP" = 1 ] && export ASC_REQUIRE_GROUP="$GROUP"; python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"}; }; then
-    echo "profiles: App Store Connect API (app${WBUNDLE:+ + widgets})"
+     && { [ "$REQUIRE_APP_GROUP" = 1 ] && export ASC_REQUIRE_GROUP="$GROUP"; python3 -I "$ROOT/ci/asc-profiles.py" "$WORK/profiles" "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"} ${PBUNDLE:+"$PBUNDLE"}; }; then
+    echo "profiles: App Store Connect API (app${WBUNDLE:+ + widgets}${PBUNDLE:+ + packs})"
   else
     need PROFILE_BASE64
     rm -f "$WORK/profiles/"*
@@ -133,7 +135,7 @@ signing() {
   if [ "$REQUIRE_APP_GROUP" = 1 ]; then
     local id n
     [ -n "$GROUP" ] || { echo "REQUIRE_APP_GROUP=1 but $APP.entitlements has no App Group" >&2; exit 1; }
-    for id in "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"}; do
+    for id in "$BUNDLE" ${WBUNDLE:+"$WBUNDLE"} ${PBUNDLE:+"$PBUNDLE"}; do
       n="$($PB -c 'Print :Entitlements:com.apple.security.application-groups' "$WORK/profiles/$id.plist" 2>/dev/null | grep -c "$GROUP" || true)"
       echo "profile $id: app group $n"
       [ "$n" -ge 1 ] || { echo "profile for $id lacks the App Group $GROUP: refusing to build (widget would not follow the app)" >&2; exit 1; }
@@ -269,6 +271,42 @@ XML
     if [ "$group" = 1 ] && [ -n "$went" ]; then wext="$wext
         CODE_SIGN_ENTITLEMENTS: $went"; fi
   fi
+  # the downloader goes into the app's Extensions/ folder (type extensionkit-extension), not PlugIns/
+  local pext="" pprof="" pexe ppname pplist="$WORK/profiles/$PBUNDLE.plist"
+  if [ -n "$PBUNDLE" ]; then
+    { [ "$group" = 1 ] && [ -f "$pplist" ]; } || { echo "asset pack downloader without profile or App Group -> failing the build" >&2; exit 1; }
+    ppname="$($PB -c 'Print :Name' "$pplist")"
+    pexe="$($PB -c 'Print :CFBundleExecutable' "$SRC/Downloader/Info.plist")"
+    mkdir -p "$BUILD/psrc"; cp "$SRC/Downloader/"*.swift "$BUILD/psrc/"
+    cp "$SRC/Downloader/Info.plist" "$BUILD/gen/Packs-Info.plist"
+    $PB -c "Set :CFBundleVersion $BUILD_NUMBER" "$BUILD/gen/Packs-Info.plist"
+    $PB -c "Set :CFBundleShortVersionString $($PB -c 'Print :CFBundleShortVersionString' "$plist")" "$BUILD/gen/Packs-Info.plist"
+    [ -n "$wdep" ] || wdep="    dependencies:"
+    wdep="$wdep
+      - target: $pexe"
+    pprof="<key>$PBUNDLE</key><string>$ppname</string>"
+    pext="  $pexe:
+    type: extensionkit-extension
+    platform: iOS
+    deploymentTarget: \"$min\"
+    sources:
+      - path: psrc
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $PBUNDLE
+        INFOPLIST_FILE: gen/Packs-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: \"1\"
+        SWIFT_VERSION: \"5.0\"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: \"Apple Distribution\"
+        DEVELOPMENT_TEAM: $team
+        PROVISIONING_PROFILE_SPECIFIER: \"$ppname\"
+        OTHER_CODE_SIGN_FLAGS: \"--keychain $KEYCHAIN\"
+        CODE_SIGN_ENTITLEMENTS: $SRC/Downloader/packs.entitlements"
+  fi
   cat > "$BUILD/project.yml" <<YML
 name: $APP
 targets:
@@ -303,6 +341,7 @@ $wdep
         OTHER_CODE_SIGN_FLAGS: "--keychain $KEYCHAIN"
 $appent
 $wext
+$pext
 YML
   (cd "$BUILD" && xcodegen generate --quiet)
   xcodebuild -project "$BUILD/$APP.xcodeproj" -scheme "$APP" -configuration Release \
@@ -318,7 +357,7 @@ YML
 <key>teamID</key><string>$team</string>
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>Apple Distribution</string>
-<key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$pname</string>$wprof</dict>
+<key>provisioningProfiles</key><dict><key>$BUNDLE</key><string>$pname</string>$wprof$pprof</dict>
 <key>uploadSymbols</key><true/>
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
@@ -334,12 +373,13 @@ XML
 
 ents_check() { # $1 label, $2 folder with the .app: App Group count in the signed app and each extension
   local b n bad=0
-  for b in "$2"/*.app "$2"/*.app/PlugIns/*.appex; do
+  for b in "$2"/*.app "$2"/*.app/PlugIns/*.appex "$2"/*.app/Extensions/*.appex; do
     [ -e "$b" ] || continue
     n="$(codesign -d --entitlements :- "$b" 2>/dev/null | grep -c "${GROUP:-no-group}" || true)"
     echo "$1: ${b##*/} entitlements app group ${GROUP:-none}: $n"
     [ "$REQUIRE_APP_GROUP" = 1 ] && [ "$n" -lt 1 ] && bad=1
   done
+  if [ -n "$PBUNDLE" ] && ! ls -d "$2"/*.app/Extensions/*.appex >/dev/null 2>&1; then echo "$1: asset pack downloader missing in Extensions/" >&2; exit 1; fi
   [ "$bad" = 0 ] || { echo "$1: signed without the App Group -> failing the build" >&2; exit 1; }
 }
 
