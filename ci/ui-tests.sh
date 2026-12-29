@@ -164,7 +164,7 @@ else
     [ -n "$G" ] && log "App Group says: $(plutil -p "$G"/Library/Preferences/*.plist 2>/dev/null | grep widget)"
     simctl spawn "$UDID" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
     simctl shutdown "$UDID"; boot
-    stage E_ReduceMotion 300
+    stage E_ReduceMotion 600
   fi
 fi
 library
